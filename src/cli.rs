@@ -78,6 +78,15 @@ impl Arguments {
                 }
             }
         }
+        if ["download", "video", "thumbnail"].contains(&command) {
+            for (key, value) in config::download_fields().as_object().unwrap() {
+                let flag = key.replace('_', "-");
+                known.insert(flag.clone());
+                if value.is_boolean() {
+                    booleans.insert(flag);
+                }
+            }
+        }
         let mut parsed = Self::default();
         let mut index = 0;
         while index < args.len() {
@@ -179,6 +188,17 @@ pub fn run(arguments: Vec<String>) -> Result<()> {
             return Ok(());
         }
         let args = Arguments::parse(&arguments[1..], command)?;
+        if ["download", "video", "thumbnail"].contains(&command.as_str())
+            && args.positionals.is_empty()
+            && args.flags.is_empty()
+        {
+            let action = if command == "video" {
+                "download"
+            } else {
+                command
+            };
+            return crate::tui::run_download(action).await;
+        }
         if command == "daemon" {
             return crate::daemon::run(&args).await;
         }
@@ -191,7 +211,7 @@ pub fn run(arguments: Vec<String>) -> Result<()> {
 }
 pub fn help(command: &str) {
     println!(
-        "MediaCLI {} (Rust)\nUsage: mediacli [command] [flags] [arguments]\n\nWithout arguments: interactive terminal interface.\nCommands:\n  download video thumbnail probe inspect convert transcode trim aspect\n  mux demux concat filter audio subtitle metadata scale fps stabilize\n  pipeline editor size ranges waveform batch config presets history\n  queue doctor cookies library daemon gui tools\n\nTools: mediacli tools install | mediacli tools update (official yt-dlp releases)\n\nCommon flags: --json --dry-run --timeout 10m --server URL --token TOKEN\nMedia flags: --input FILE -o FILE --overwrite --project FILE\n  --op TYPE=JSON --options JSON --preset ID --save-project FILE\n  --size-mb MB --two-pass --preview SECONDS\nDownload flags: --quality HEIGHT --playlist --audio-only --audio-format FORMAT\n  --fields JSON/@FILE --set KEY=VALUE --output-dir DIRECTORY\n\nSee docs/cli.md for all commands and examples.",
+        "MediaCLI {} (Rust)\nUsage: mediacli [command] [flags] [arguments]\n\nWithout arguments: interactive terminal interface.\nCommands:\n  download video thumbnail probe inspect convert transcode trim aspect\n  mux demux concat filter audio subtitle metadata scale fps stabilize\n  pipeline editor size ranges waveform batch config presets history\n  queue doctor cookies library daemon gui tools\n\nTools: mediacli tools install | mediacli tools update (official yt-dlp releases)\n\nCommon flags: --json --dry-run --timeout 10m --server URL --token TOKEN\nMedia flags: --input FILE -o FILE --overwrite --project FILE\n  --op TYPE=JSON --options JSON --preset ID --save-project FILE\n  --size-mb MB --two-pass --preview SECONDS\nDownload flags: --quality HEIGHT --playlist --audio-only --audio-format FORMAT\n  --fields JSON/@FILE --set KEY=VALUE --output-dir DIRECTORY\n  --http-chunk-size 10M (0 disables HTTP chunks)\n\nSee docs/cli.md for all commands and examples.",
         crate::VERSION
     );
     let schema = config::schema();

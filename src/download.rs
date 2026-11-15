@@ -24,12 +24,37 @@ pub fn format_expression(quality: &str, fps: &str, codec: &str) -> String {
         _ => "",
     };
     if video.is_empty() {
-        format!("bv{height}{rate}+ba/b{height}{rate}")
+        format!("bv*{height}{rate}+ba/b{height}{rate}")
     } else {
         format!(
-            "bv{height}{rate}{video}+ba/b{height}{rate}{video}/bv{height}{rate}+ba/b{height}{rate}"
+            "bv*{height}{rate}{video}+ba/b{height}{rate}{video}/bv*{height}{rate}+ba/b{height}{rate}"
         )
     }
+}
+
+/// Accept positive byte sizes with yt-dlp's binary unit suffixes, or 0 to disable.
+pub fn validate_chunk_size(value: &str) -> Result<()> {
+    if value.is_empty() || value == "0" {
+        return Ok(());
+    }
+    let numeric = value.trim_end_matches(|character: char| character.is_ascii_alphabetic());
+    let suffix = &value[numeric.len()..];
+    let valid_number = !numeric.is_empty()
+        && numeric
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '.')
+        && numeric
+            .parse::<f64>()
+            .is_ok_and(|number| number.is_finite() && number >= 1.0);
+    ensure!(
+        valid_number
+            && [
+                "", "K", "M", "G", "T", "P", "E", "k", "m", "g", "t", "p", "e"
+            ]
+            .contains(&suffix),
+        "invalid HTTP chunk size: use a positive size such as 10M, or 0 to disable"
+    );
+    Ok(())
 }
 
 pub fn build(
@@ -56,6 +81,8 @@ pub fn build(
             value
         }
     };
+    let chunk_size = s("http_chunk_size");
+    validate_chunk_size(&chunk_size)?;
     let preset_id = fallback("video_preset");
     let external = string(cfg, "transcode_mode") == "external"
         && !b("audio_only")
@@ -71,6 +98,9 @@ pub fn build(
         "--print".into(),
         "after_move:MEDIACLI_FILE=%(filepath)j".into(),
     ];
+    if !chunk_size.is_empty() && chunk_size != "0" {
+        command.extend(["--http-chunk-size".into(), chunk_size]);
+    }
     command.push(if playlist {
         "--yes-playlist".into()
     } else {

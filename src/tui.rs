@@ -252,6 +252,13 @@ impl Choice {
         Self { values, selected }
     }
 }
+struct DownloadWizard {
+    command: String,
+    step: usize,
+    mode: String,
+    values: Value,
+}
+
 struct Form {
     title: String,
     action: String,
@@ -364,6 +371,7 @@ struct App {
     text: String,
     title: String,
     form: Option<Form>,
+    download_wizard: Option<DownloadWizard>,
     palette: Option<String>,
     palette_selected: usize,
     editor: Editor,
@@ -389,6 +397,7 @@ impl App {
             text: String::new(),
             title: String::new(),
             form: None,
+            download_wizard: None,
             palette: None,
             palette_selected: 0,
             editor: Editor::default(),
@@ -506,35 +515,26 @@ impl App {
                 self.form = None;
             }
             "download" | "playlist" | "audio-download" | "thumbnail" => {
-                let mut fields = vec![
-                    Self::field("url", "string", json!("")),
-                    Self::field("output_dir", "string", self.cfg["download_dir"].clone()),
-                ];
-                let initial = if self.cfg["preset_defaults"].is_object() {
-                    self.cfg["preset_defaults"].clone()
-                } else {
-                    config::download_fields()
-                };
-                for (key, value) in initial.as_object().unwrap() {
-                    let value = if key == "audio_only" && command == "audio-download" {
-                        json!(true)
-                    } else {
-                        value.clone()
-                    };
-                    fields.push(Self::field(
-                        key,
-                        if value.is_boolean() { "bool" } else { "string" },
-                        value,
-                    ));
+                let mut values = config::download_fields();
+                if self.cfg["preset_defaults"].is_object() {
+                    config::merge(&mut values, &self.cfg["preset_defaults"])?;
+                }
+                values["url"] = json!("");
+                values["output_dir"] = self.cfg["download_dir"].clone();
+                values["preset_name"] = json!("");
+                if command == "audio-download" {
+                    values["audio_only"] = json!(true);
                 }
                 if command == "thumbnail" {
-                    fields.push(Self::field(
-                        "thumbnail_format",
-                        "string",
-                        self.cfg["thumbnail_format"].clone(),
-                    ));
+                    values["thumbnail_format"] = self.cfg["thumbnail_format"].clone();
                 }
-                self.form("Download", command, fields);
+                self.download_wizard = Some(DownloadWizard {
+                    command: command.into(),
+                    step: 0,
+                    mode: String::new(),
+                    values,
+                });
+                self.download_step()?;
             }
             "editor" | "pipeline" => {
                 self.editor = Editor {
@@ -642,10 +642,220 @@ impl App {
         self.selected = self.queue.list().len().saturating_sub(1);
         Ok(())
     }
+    fn download_step(&mut self) -> Result<()> {
+        let wizard = self
+            .download_wizard
+            .as_ref()
+            .context("download wizard is closed")?;
+        let step = wizard.step;
+        let values = wizard.values.clone();
+        let mode = wizard.mode.clone();
+        let fields = match step {
+            0 => vec![Self::field("url", "string", values["url"].clone())],
+            1 => vec![Self::field("download_mode", "string", json!(mode))],
+            2 => {
+                let mut fields = Vec::new();
+                if mode == "create" {
+                    fields.push(Self::field(
+                        "preset_name",
+                        "string",
+                        values["preset_name"].clone(),
+                    ));
+                }
+                for key in [
+                    "output_dir",
+                    "quality",
+                    "video_preset",
+                    "audio_only",
+                    "audio_format",
+                    "http_chunk_size",
+                ] {
+                    let value = values[key].clone();
+                    fields.push(Self::field(
+                        key,
+                        if value.is_boolean() { "bool" } else { "string" },
+                        value,
+                    ));
+                }
+                for (key, value) in values.as_object().unwrap() {
+                    if fields.iter().any(|field| field.key == *key)
+                        || ["url", "preset_name", "download_mode"].contains(&key.as_str())
+                    {
+                        continue;
+                    }
+                    fields.push(Self::field(
+                        key,
+                        if value.is_boolean() { "bool" } else { "string" },
+                        value.clone(),
+                    ));
+                }
+                fields
+            }
+            _ => {
+                let plan = self.download_plan(&values)?;
+                let mut fields = vec![
+                    Self::field("url", "string", values["url"].clone()),
+                    Self::field("output_dir", "string", json!(plan.target)),
+                    Self::field("download_mode", "string", json!(mode)),
+                ];
+                if mode == "create" {
+                    fields.push(Self::field(
+                        "preset_name",
+                        "string",
+                        values["preset_name"].clone(),
+                    ));
+                }
+                // Include every selected parameter; secrets use the same masking as other forms.
+                for (key, value) in values.as_object().unwrap() {
+                    if config::download_fields().get(key).is_some() || key == "thumbnail_format" {
+                        fields.push(Self::field(key, "string", value.clone()));
+                    }
+                }
+                fields
+            }
+        };
+        let names = if self.ru() {
+            ["URL", "Выбор пресета", "Параметры", "Проверка и запуск"]
+        } else {
+            ["URL", "Choose preset", "Parameters", "Review and start"]
+        };
+        self.form(
+            &format!("{}/4 — {}", step + 1, names[step]),
+            "download-wizard",
+            fields,
+        );
+        Ok(())
+    }
+
+    fn download_plan(&self, values: &Value) -> Result<media::Plan> {
+        let wizard = self
+            .download_wizard
+            .as_ref()
+            .context("download wizard is closed")?;
+        let format = string(values, "thumbnail_format");
+        download::build(
+            &string(values, "url"),
+            values,
+            &self.cfg,
+            &string(values, "output_dir"),
+            wizard.command == "playlist",
+            if wizard.command == "thumbnail" {
+                Some(format.as_str())
+            } else {
+                None
+            },
+        )
+    }
+
+    fn advance_download(&mut self, values: &Value) -> Result<()> {
+        let wizard = self
+            .download_wizard
+            .as_ref()
+            .context("download wizard is closed")?;
+        let step = wizard.step;
+        let mut updated = wizard.values.clone();
+        if step != 3 {
+            config::merge(&mut updated, values)?;
+        }
+        let mut mode = wizard.mode.clone();
+        if step == 0 {
+            let url = string(&updated, "url").trim().to_string();
+            let parsed = reqwest::Url::parse(&url).context("Enter a valid HTTP(S) URL")?;
+            ensure!(
+                ["http", "https"].contains(&parsed.scheme()) && parsed.host_str().is_some(),
+                "Enter a valid HTTP(S) URL"
+            );
+            updated["url"] = json!(url);
+        } else if step == 1 {
+            mode = string(&updated, "download_mode");
+            ensure!(
+                !mode.is_empty(),
+                "Select an existing preset, create, or manual"
+            );
+            if mode != wizard.mode {
+                let mut initial = config::download_fields();
+                if mode == "manual" {
+                    // Manual setup starts with clean fields, without a saved download preset.
+                    initial["video_preset"] = json!("default");
+                } else if mode == "create" {
+                    if self.cfg["preset_defaults"].is_object() {
+                        config::merge(&mut initial, &self.cfg["preset_defaults"])?;
+                    }
+                } else {
+                    let preset = self.cfg["download_presets"]
+                        .as_array()
+                        .and_then(|presets| {
+                            presets.iter().find(|preset| string(preset, "id") == mode)
+                        })
+                        .context("Select an existing preset, create, or manual")?;
+                    config::merge(&mut initial, &preset["fields"])?;
+                }
+                if wizard.command == "audio-download" {
+                    initial["audio_only"] = json!(true);
+                }
+                config::merge(&mut updated, &initial)?;
+            }
+        } else if step == 2 {
+            if mode == "create" {
+                ensure!(
+                    !string(&updated, "preset_name").trim().is_empty(),
+                    "Preset name is required"
+                );
+            }
+            self.download_plan(&updated)?;
+        } else {
+            let plan = self.download_plan(&updated)?;
+            if mode == "create" {
+                let mut fields = json!({});
+                for (key, value) in updated.as_object().unwrap() {
+                    if config::download_fields().get(key).is_some()
+                        || ["custom_ext", "custom_flags"].contains(&key.as_str())
+                    {
+                        fields[key] = value.clone();
+                    }
+                }
+                let mut cfg = self.cfg.clone();
+                let preset_id = format!("dp_{}", uuid::Uuid::new_v4());
+                let preset_name = string(&updated, "preset_name").trim().to_string();
+                let preset = json!({"id":preset_id, "name":preset_name, "fields":fields});
+                let presets = cfg["download_presets"]
+                    .as_array_mut()
+                    .context("invalid download presets")?;
+                presets.push(preset);
+                config::save(&cfg)?;
+                self.cfg = cfg;
+            }
+            let url = string(&updated, "url");
+            let id = self.queue.enqueue(plan, "Download", &url, "")?;
+            self.screen = "queue".into();
+            self.selected = self.queue.list().len().saturating_sub(1);
+            self.task = Some(id);
+            self.download_wizard = None;
+            return Ok(());
+        }
+        let wizard = self.download_wizard.as_mut().unwrap();
+        wizard.values = updated;
+        wizard.mode = mode;
+        wizard.step += 1;
+        self.download_step()
+    }
+
+    fn remember_download_form(&mut self, form: &Form) {
+        if let Some(wizard) = self.download_wizard.as_mut() {
+            for field in &form.fields {
+                wizard.values[&field.key] = if field.kind == "bool" {
+                    json!(field.value == "true")
+                } else {
+                    json!(field.value)
+                };
+            }
+        }
+    }
+
     fn submit(&mut self, form: Form) -> Result<()> {
         let mut values = json!({});
         for field in &form.fields {
-            if field.value.is_empty() {
+            if field.value.is_empty() && form.action != "download-wizard" {
                 continue;
             }
             let value = match field.kind.as_str() {
@@ -664,6 +874,7 @@ impl App {
         }
         let value = |key: &str| string(&values, key);
         match form.action.as_str() {
+            "download-wizard" => return self.advance_download(&values),
             "rename-preset" => {
                 let id = value("id");
                 let name = value("name");
@@ -1081,6 +1292,45 @@ impl App {
         }
         if let Some(mut form) = self.form.take() {
             let last = form.fields.len().saturating_sub(1);
+            if form.action == "download-wizard" {
+                let step = self.download_wizard.as_ref().unwrap().step;
+                if key.code == KeyCode::Esc {
+                    if step == 0 {
+                        self.download_wizard = None;
+                    } else {
+                        if step != 3 {
+                            self.remember_download_form(&form);
+                        }
+                        self.download_wizard.as_mut().unwrap().step -= 1;
+                        self.download_step()?;
+                    }
+                    return Ok(());
+                }
+                let advance = (control && matches!(key.code, KeyCode::Char('s') | KeyCode::Enter))
+                    || (key.code == KeyCode::Enter && (step == 0 || step == 3));
+                if advance {
+                    let backup = Form {
+                        title: form.title.clone(),
+                        action: form.action.clone(),
+                        fields: form.fields.clone(),
+                        selected: form.selected,
+                    };
+                    if let Err(error) = self.submit(form) {
+                        self.form = Some(backup);
+                        return Err(error);
+                    }
+                    return Ok(());
+                }
+                if step == 3
+                    && !matches!(
+                        key.code,
+                        KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab
+                    )
+                {
+                    self.form = Some(form);
+                    return Ok(());
+                }
+            }
             match key.code {
                 KeyCode::Esc => return Ok(()),
                 KeyCode::F(5)
@@ -1373,17 +1623,9 @@ impl App {
                         if let Some(preset) = presets.get(self.selected) {
                             if preset["_kind"] == "download" {
                                 self.open("download")?;
-                                if let Some(form) = self.form.as_mut() {
-                                    for field in &mut form.fields {
-                                        if let Some(value) = preset["fields"].get(&field.key) {
-                                            field.value = if let Some(text) = value.as_str() {
-                                                text.into()
-                                            } else {
-                                                value.to_string()
-                                            };
-                                        }
-                                    }
-                                }
+                                let wizard = self.download_wizard.as_mut().unwrap();
+                                wizard.mode = string(preset, "id");
+                                config::merge(&mut wizard.values, &preset["fields"])?;
                             } else {
                                 self.editor = Editor {
                                     name: "editor".into(),
@@ -2129,7 +2371,11 @@ impl App {
                     let value = if field.key.contains("password") || field.key == "proxy_url" {
                         "•".repeat(field.value.chars().count())
                     } else {
-                        field.value.clone()
+                        if field.key == "download_mode" {
+                            download_mode_label(&field.value, &self.cfg)
+                        } else {
+                            field.value.clone()
+                        }
                     };
                     let label = if form.action == "setting" {
                         settings::label(&self.cfg, &field.key)
@@ -2167,10 +2413,12 @@ impl App {
                 body,
             );
             frame.render_widget(
-                Paragraph::new(self.tr(
+                Paragraph::new(if form.action == "download-wizard" {
+                    self.tr("Ctrl+S Далее / запуск  Enter Список  ↑↓ Поле  ←→ Вариант  F2 Файлы  Esc Назад", "Ctrl+S Next / start  Enter Choices  ↑↓ Field  ←→ Choice  F2 Files  Esc Back")
+                } else { self.tr(
                     "↑↓ Поле  Enter Список  ←→ Вариант  F2 Файлы  Ctrl+U Очистить  Ctrl+S Применить  F5 Сохранить набор  Esc Отмена",
                     "↑↓ Field  Enter Choices  ←→ Choice  F2 Files  Ctrl+U Clear  Ctrl+S Apply  F5 Save preset  Esc Cancel",
-                ))
+                ) })
                 .style(style),
                 layout[2],
             );
@@ -2212,7 +2460,11 @@ impl App {
                     } else {
                         json!(value)
                     };
-                    ListItem::new(settings::value(&config, title))
+                    ListItem::new(if title == "download_mode" {
+                        download_mode_label(value, &self.cfg)
+                    } else {
+                        settings::value(&config, title)
+                    })
                 })
                 .collect();
             frame.render_stateful_widget(
@@ -2388,6 +2640,14 @@ fn ranges_source(args: &crate::cli::Arguments) -> String {
     args.positionals.first().cloned().unwrap_or_default()
 }
 pub async fn run() -> Result<()> {
+    run_with_action(None).await
+}
+
+pub async fn run_download(command: &str) -> Result<()> {
+    run_with_action(Some(command)).await
+}
+
+async fn run_with_action(action: Option<&str>) -> Result<()> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "no interactive terminal detected (stdin/stdout is not a TTY); use --help for CLI commands"
@@ -2402,6 +2662,9 @@ pub async fn run() -> Result<()> {
     execute!(io::stdout(), EnterAlternateScreen, crossterm::cursor::Hide)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(cfg, queue.clone());
+    if let Some(action) = action {
+        app.open(action)?;
+    }
     let mut previous_image = String::new();
     let mut announced = app
         .queue
@@ -2480,7 +2743,49 @@ pub async fn run() -> Result<()> {
     result
 }
 
+fn download_mode_label(mode: &str, cfg: &Value) -> String {
+    let russian = string(cfg, "language").starts_with("ru");
+    match mode {
+        "manual" => if russian {
+            "Без пресета — настроить вручную"
+        } else {
+            "Without preset — manual setup"
+        }
+        .into(),
+        "create" => if russian {
+            "Создать пресет"
+        } else {
+            "Create preset"
+        }
+        .into(),
+        "" => if russian {
+            "Выберите вариант (Enter)"
+        } else {
+            "Choose an option (Enter)"
+        }
+        .into(),
+        _ => cfg["download_presets"]
+            .as_array()
+            .and_then(|presets| presets.iter().find(|preset| string(preset, "id") == mode))
+            .map(|preset| string(preset, "name"))
+            .unwrap_or_else(|| mode.into()),
+    }
+}
+
 fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
+    if action == "download-wizard" && key == "download_mode" {
+        let mut values = vec!["manual".into(), "create".into()];
+        if let Some(presets) = cfg["download_presets"].as_array() {
+            values.extend(presets.iter().map(|preset| string(preset, "id")));
+        }
+        return values;
+    }
+    if action == "download-wizard" && key == "vcodec" {
+        return ["auto", "h264", "vp9", "av1"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+    }
     let metadata = config::metadata();
     let group = match key {
         "theme" => "themes",
@@ -2519,6 +2824,7 @@ fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
     let values: Vec<&str> = match key {
         "bg_queue_max" => vec!["1", "2", "3", "4"],
         "concurrent_fragments" => vec!["2", "4", "8", "16"],
+        "http_chunk_size" => vec!["", "1M", "5M", "10M", "20M"],
         "language" => vec!["ru", "en", "en-US", "en-GB"],
         "cookies_mode" => vec!["none", "file", "browser"],
         "proxy_mode" => vec!["system", "none", "custom"],
@@ -2606,6 +2912,18 @@ fn tools_width(width: u16, russian: bool) -> u16 {
 
 fn setting_label(key: &str, russian: bool) -> &str {
     match (key, russian) {
+        ("url", _) => "URL",
+        ("output_dir", true) => "Папка",
+        ("quality", true) => "Высота видео (пусто — лучшая)",
+        ("video_preset", true) => "Формат обработки видео",
+        ("audio_only", true) => "Только аудио",
+        ("audio_format", true) => "Формат аудио",
+        ("http_chunk_size", true) => "HTTP-блок (10M; пусто — выкл.)",
+        ("http_chunk_size", false) => "HTTP chunk (10M; empty disables)",
+        ("preset_name", true) => "Название пресета",
+        ("preset_name", false) => "Preset name",
+        ("download_mode", true) => "Пресет / ручная настройка",
+        ("download_mode", false) => "Preset / manual setup",
         ("use_terminal_palette", true) => "Палитра цветов терминала",
         ("use_terminal_palette", false) => "Terminal color palette",
         ("use_terminal_bg", true) => "Фон терминала",
@@ -2649,6 +2967,145 @@ mod tests {
     fn app() -> App {
         App::new(config::defaults(), Queue::new(3, None).unwrap())
     }
+    fn next_download(app: &mut App) {
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+            .unwrap();
+    }
+
+    #[test]
+    fn download_wizard_selects_presets_and_keeps_edits_when_going_back() {
+        let mut app = app();
+        app.cfg["download_presets"] = json!([{"id":"saved", "name":"VK", "fields":{"quality":"1080", "http_chunk_size":"10M", "embed_thumbnail":false}}]);
+        app.open("download").unwrap();
+        assert_eq!(app.form.as_ref().unwrap().fields.len(), 1);
+        app.form.as_mut().unwrap().fields[0].value = " https://example.com/video ".into();
+        next_download(&mut app);
+        app.form.as_mut().unwrap().fields[0].value = "saved".into();
+        next_download(&mut app);
+        let fields = &mut app.form.as_mut().unwrap().fields;
+        assert!(
+            fields
+                .iter()
+                .any(|field| field.key == "http_chunk_size" && field.value == "10M")
+        );
+        fields
+            .iter_mut()
+            .find(|field| field.key == "quality")
+            .unwrap()
+            .value = "720".into();
+        next_download(&mut app);
+        assert_eq!(app.download_wizard.as_ref().unwrap().step, 3);
+        assert_eq!(
+            app.download_wizard.as_ref().unwrap().values["embed_thumbnail"],
+            false
+        );
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(app.download_wizard.as_ref().unwrap().step, 2);
+        assert!(
+            app.form
+                .as_ref()
+                .unwrap()
+                .fields
+                .iter()
+                .any(|field| field.key == "quality" && field.value == "720")
+        );
+        assert!(
+            app.form
+                .as_ref()
+                .unwrap()
+                .fields
+                .iter()
+                .any(|field| field.key == "embed_thumbnail" && field.kind == "bool")
+        );
+        assert_eq!(app.cfg["download_presets"][0]["fields"]["quality"], "1080");
+        for _ in 0..3 {
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap();
+        }
+        assert!(app.download_wizard.is_none());
+        assert!(app.queue.list().is_empty());
+    }
+
+    #[test]
+    fn download_wizard_validates_url_new_preset_and_chunk_size_before_review() {
+        let mut app = app();
+        app.open("audio-download").unwrap();
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                .is_err()
+        );
+        assert!(app.form.is_some());
+        app.form.as_mut().unwrap().fields[0].value = "https://example.com/audio".into();
+        next_download(&mut app);
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+                .is_err()
+        );
+        assert_eq!(app.download_wizard.as_ref().unwrap().step, 1);
+        app.form.as_mut().unwrap().fields[0].value = "create".into();
+        next_download(&mut app);
+        assert!(
+            app.download_wizard.as_ref().unwrap().values["audio_only"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+                .is_err()
+        );
+        let fields = &mut app.form.as_mut().unwrap().fields;
+        fields
+            .iter_mut()
+            .find(|field| field.key == "preset_name")
+            .unwrap()
+            .value = "Audio".into();
+        fields
+            .iter_mut()
+            .find(|field| field.key == "http_chunk_size")
+            .unwrap()
+            .value = "bad".into();
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+                .is_err()
+        );
+        app.form
+            .as_mut()
+            .unwrap()
+            .fields
+            .iter_mut()
+            .find(|field| field.key == "http_chunk_size")
+            .unwrap()
+            .value = "10M".into();
+        next_download(&mut app);
+        assert_eq!(app.download_wizard.as_ref().unwrap().step, 3);
+        assert!(app.cfg["download_presets"].as_array().unwrap().is_empty());
+        assert!(app.queue.list().is_empty());
+        for (width, height) in [(80, 24), (40, 12)] {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+        }
+    }
+
+    #[test]
+    fn manual_download_starts_without_saved_defaults_and_exposes_download_codecs() {
+        let mut app = app();
+        app.cfg["preset_defaults"]["quality"] = json!("240");
+        app.open("playlist").unwrap();
+        app.form.as_mut().unwrap().fields[0].value = "https://example.com/playlist".into();
+        next_download(&mut app);
+        app.form.as_mut().unwrap().fields[0].value = "manual".into();
+        next_download(&mut app);
+        assert_eq!(app.download_wizard.as_ref().unwrap().values["quality"], "");
+        assert_eq!(
+            field_choices("download-wizard", "vcodec", &app.cfg),
+            ["auto", "h264", "vp9", "av1"]
+        );
+    }
+
     #[test]
     fn choices_start_at_current_values_and_cancel_preserves_them() {
         let mut app = app();

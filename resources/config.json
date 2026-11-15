@@ -67,7 +67,8 @@
     "video_password": "",
     "video_preset": "default",
     "windows_filenames": true,
-    "write_extra": false
+    "write_extra": false,
+    "http_chunk_size": ""
   },
   "transcode_mode": "embedded",
   "accent_color": "#bfff00",

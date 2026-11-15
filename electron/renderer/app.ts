@@ -13,7 +13,7 @@ const I18N = {
   ru: {
     navHome: 'Главная', navLibrary: 'Видео', navConvert: 'Конвертация', navHistory: 'История операций', navSettings: 'Настройки', navDoctor: 'Система',
     urlPh: 'Вставьте ссылку (YouTube, VK, Twitch…) и нажмите Enter…',
-    dlSettings: 'Настройки загрузки (пресеты)', download: 'Скачать',
+    httpChunkSize: 'Размер HTTP-блока (пусто — выключено):', dlSettings: 'Настройки загрузки (пресеты)', download: 'Скачать',
     dlPreset: 'Пресет кодека:', dlVideoPreset: 'Видео-пресет:', dlQuality: 'Макс. качество:',
     dlAudioOnly: 'Извлечь только аудио', qBest: 'Лучшее доступное (Max)', dlCut: 'Вырезка по времени (напр. 00:01:00-00:03:30, либо не указывайте):',
     dlSubs: 'Субтитры (ru,en)', dlSponsor: 'SponsorBlock (вырезать спонсорские сегменты)',
@@ -89,7 +89,7 @@ const I18N = {
   en: {
     navHome: 'Home', navLibrary: 'Library', navConvert: 'Convert', navHistory: 'Operation history', navSettings: 'Settings', navDoctor: 'System',
     urlPh: 'Paste a link (YouTube, VK, Twitch…) and press Enter…',
-    dlSettings: 'Download settings (presets)', download: 'Download',
+    httpChunkSize: 'HTTP chunk size (empty disables):', dlSettings: 'Download settings (presets)', download: 'Download',
     dlPreset: 'Codec preset:', dlVideoPreset: 'Video preset:', dlQuality: 'Max quality:',
     dlAudioOnly: 'Extract audio only', qBest: 'Best available (Max)', dlCut: 'Time range cut (e.g. 00:01:00-00:03:30, or leave empty):',
     dlSubs: 'Subtitles (ru,en)', dlSponsor: 'SponsorBlock (cut sponsor segments)',
@@ -165,7 +165,7 @@ const I18N = {
   'en-US': {
     navHome: 'Home', navLibrary: 'Library', navConvert: 'Convert', navHistory: 'Operation history', navSettings: 'Settings', navDoctor: 'System',
     urlPh: 'Paste a link (YouTube, VK, Twitch…) and press Enter…',
-    dlSettings: 'Download settings (presets)', download: 'Download',
+    httpChunkSize: 'HTTP chunk size (empty disables):', dlSettings: 'Download settings (presets)', download: 'Download',
     dlPreset: 'Codec preset:', dlVideoPreset: 'Video preset:', dlQuality: 'Max quality:',
     dlAudioOnly: 'Extract audio only', qBest: 'Best available (Max)', dlCut: 'Time range cut (e.g. 00:01:00-00:03:30, or leave empty):',
     dlSubs: 'Subtitles (ru,en)', dlSponsor: 'SponsorBlock (cut sponsor segments)',
@@ -873,7 +873,7 @@ function populatePresetEditor(preset) {
     quality: '', video_preset: 'default', vcodec: 'auto', fps_limit: '', audio_only: false, audio_format: 'mp3', audio_quality: '0',
     download_section: '', output_template: '', windows_filenames: true, restrict_filenames: false, no_mtime: true, use_archive: false, force_overwrite: false,
     subs_enabled: false, sub_langs: 'ru,en', auto_subs: false, embed_subs: false, embed_metadata: true, embed_thumbnail: true, embed_chapters: true, split_chapters: false, write_extra: false, sponsorblock: 'off',
-    concurrent_fragments: '4', retries: '10', ratelimit: '', geobypass: false, live_start: false, video_password: '',
+    http_chunk_size: '', concurrent_fragments: '4', retries: '10', ratelimit: '', geobypass: false, live_start: false, video_password: '',
     cookies_mode: 'default', cookies_browser: '', cookies_file: '', proxy_mode: 'default', proxy_url: '',
   };
   const get = (k) => (f[k] !== undefined ? f[k] : defaults[k]);
@@ -908,6 +908,7 @@ function populatePresetEditor(preset) {
   // net
   cselectSet('preset-frags', ['2','4','8','16'].map((v) => ({ value: v, label: v })), String(get('concurrent_fragments') || '4'));
   cselectSet('preset-retries', ['5','10','20','infinite'].map((v) => ({ value: v, label: v })), String(get('retries') || '10'));
+  el('preset-chunk-size').value = get('http_chunk_size') || '';
   el('preset-ratelimit').value = get('ratelimit') || '';
   el('preset-geobypass').checked = !!get('geobypass');
   el('preset-live-start').checked = !!get('live_start');
@@ -950,6 +951,7 @@ function collectPresetEditorFields() {
   f.sponsorblock = cselectGet('preset-sponsorblock') || 'off';
   f.concurrent_fragments = cselectGet('preset-frags') || '4';
   f.retries = cselectGet('preset-retries') || '10';
+  f.http_chunk_size = el('preset-chunk-size').value.trim();
   f.ratelimit = el('preset-ratelimit').value.trim();
   f.geobypass = el('preset-geobypass').checked;
   f.live_start = el('preset-live-start').checked;

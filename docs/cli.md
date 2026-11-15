@@ -62,6 +62,7 @@ TUI. В CLI редактирование задаётся аргументами
 
 ```sh
 mediacli download 'https://example.com/video' --quality 1080 --preset standard_mp4
+mediacli download 'https://vkvideo.ru/video-…' --http-chunk-size 10M
 mediacli download 'https://example.com/playlist' --playlist --output-dir ./downloads
 mediacli download 'https://example.com/video' --audio-only --audio-format flac
 mediacli thumbnail 'https://example.com/video' --format png
@@ -69,6 +70,24 @@ mediacli download 'https://example.com/video' --cookies-mode browser --cookies-b
 mediacli download 'https://example.com/video' --subs-enabled --sub-langs ru,en --embed-subs
 mediacli download 'https://example.com/video' --transcode external --preset davinci_prores
 ```
+
+Команда `mediacli download` без URL сразу открывает мастер. Либо запустите
+приложение без аргументов и откройте «Скачать видео» (также есть аудио, плейлисты и обложки).
+Мастер последовательно запрашивает URL, затем предлагает существующий пресет,
+создание нового или ручную настройку без пресета. На третьем шаге можно изменить
+папку, качество, формат, размер HTTP-блока и остальные параметры. Четвёртый шаг
+показывает сводку. `Ctrl+S` — дальше / запуск, `Esc` — назад (на первом шаге —
+отмена). Новый пресет сохраняется при запуске после проверки; изменение параметров
+выбранного пресета применяется только к текущей загрузке.
+
+`--http-chunk-size 10M` включает последовательные HTTP-запросы блоками около 10 МиБ
+(yt-dlp может немного менять размер блока). Пустое значение или `0` отключает
+этот режим. Это отдельная настройка от `--concurrent-fragments`, который управляет
+параллельной загрузкой фрагментов HLS/DASH. Размер блока можно сохранить в пресете;
+в MediaGUI поле находится в сетевых параметрах редактора пресета. Поддержка блоков
+зависит от сервера; на VK Видео такой режим помог избежать снижения скорости
+при долгом запросе. Возобновление загрузки `.part` остаётся включённым.
+[Документация yt-dlp](https://github.com/yt-dlp/yt-dlp#download-options).
 
 `--preset` принимает ID сохранённого набора загрузки или встроенного видеопрофиля.
 Все параметры ручной формы доступны через `--fields @download-fields.json` или

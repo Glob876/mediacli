@@ -312,13 +312,13 @@ fn configuration_dry_run_never_changes_saved_settings() {
 
 #[cfg(unix)]
 #[test]
-fn real_ytdlp_download_runs_external_conversion() {
+fn real_ytdlp_chunked_download_resumes_and_runs_external_conversion() {
     use std::{
         io::{Read, Write},
         net::TcpListener,
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
@@ -336,6 +336,8 @@ fn real_ytdlp_download_runs_external_conversion() {
     listener.set_nonblocking(true).unwrap();
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
+    let range_count = Arc::new(AtomicUsize::new(0));
+    let ranges = range_count.clone();
     let thread = std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
@@ -345,14 +347,44 @@ fn real_ytdlp_download_runs_external_conversion() {
                         .unwrap();
                     let mut request = [0_u8; 8192];
                     let read = stream.read(&mut request).unwrap_or(0);
-                    let head = String::from_utf8_lossy(&request[..read]).starts_with("HEAD");
+                    let request = String::from_utf8_lossy(&request[..read]);
+                    let head = request.starts_with("HEAD");
+                    let range = request
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("range").then_some(value.trim())
+                        })
+                        .and_then(|value| value.strip_prefix("bytes="))
+                        .and_then(|value| value.split_once('-'));
+                    let (start, end) = if let Some((start, end)) = range {
+                        ranges.fetch_add(1, Ordering::Relaxed);
+                        let start = start.parse::<usize>().unwrap();
+                        let end = end
+                            .parse::<usize>()
+                            .unwrap_or(bytes.len() - 1)
+                            .min(bytes.len() - 1);
+                        (start, end)
+                    } else {
+                        (0, bytes.len() - 1)
+                    };
+                    let status = if range.is_some() {
+                        "206 Partial Content"
+                    } else {
+                        "200 OK"
+                    };
+                    let content_range = if range.is_some() {
+                        format!("Content-Range: bytes {start}-{end}/{}\r\n", bytes.len())
+                    } else {
+                        String::new()
+                    };
                     let header = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        bytes.len()
+                        "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{content_range}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        end - start + 1
                     );
                     let _ = stream.write_all(header.as_bytes());
                     if !head {
-                        let _ = stream.write_all(&bytes);
+                        let _ = stream.write_all(&bytes[start..=end]);
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -363,10 +395,18 @@ fn real_ytdlp_download_runs_external_conversion() {
         }
     });
     let output = fixture.path("downloads");
+    std::fs::create_dir_all(&output).unwrap();
+    let original = std::fs::read(&fixture.input).unwrap();
+    // Seed a partial download to verify that block requests resume the existing file.
+    std::fs::write(output.join("clip.mp4.part"), &original[..4096]).unwrap();
     let url = format!("http://127.0.0.1:{port}/clip.mp4");
     let result = fixture.run(&[
         "download",
         &url,
+        "--http-chunk-size",
+        "16K",
+        "--output-template",
+        "clip.%(ext)s",
         "--output-dir",
         text(&output),
         "--transcode",
@@ -386,6 +426,12 @@ fn real_ytdlp_download_runs_external_conversion() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    assert!(
+        range_count.load(Ordering::Relaxed) > 1,
+        "expected multiple HTTP block requests"
+    );
+    assert_eq!(std::fs::read(output.join("clip.mp4")).unwrap(), original);
+    assert!(!output.join("clip.mp4.part").exists());
     let files = std::fs::read_dir(&output)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -440,4 +486,44 @@ fn cookies_are_private_and_dry_run_keeps_them_unchanged() {
     let cookies = fixture.ok(&["cookies", "list", "--file", text(&file), "--json"]);
     assert_eq!(cookies.as_array().unwrap().len(), 1);
     assert_eq!(cookies[0]["value"], "secret");
+}
+
+#[test]
+fn ytdlp_prefers_high_quality_premerged_video_over_lower_separate_tracks() {
+    let fixture = Fixture::new();
+    let info = json!({
+        "id":"fixture", "title":"Selection fixture", "extractor":"generic", "webpage_url":"https://example.com/video",
+        "formats":[
+            {"format_id":"audio", "url":"https://example.com/audio.m4a", "ext":"m4a", "vcodec":"none", "acodec":"aac"},
+            {"format_id":"video720", "url":"https://example.com/video.mp4", "ext":"mp4", "height":720, "width":1280, "fps":30, "vcodec":"avc1", "acodec":"none"},
+            {"format_id":"combined1080", "url":"https://example.com/combined.mp4", "ext":"mp4", "height":1080, "width":1920, "fps":30, "vcodec":"avc1", "acodec":"aac"}
+        ]
+    });
+    let info_path = fixture.path("formats.json");
+    std::fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
+    for codec in ["auto", "h264"] {
+        let expression = mediacli::download::format_expression("1080", "30", codec);
+        let output = Command::new("yt-dlp")
+            .args([
+                "--ignore-config",
+                "--load-info-json",
+                text(&info_path),
+                "--skip-download",
+                "-f",
+                &expression,
+                "--print",
+                "%(format_id)s",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "combined1080"
+        );
+    }
 }

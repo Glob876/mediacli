@@ -177,6 +177,11 @@ available as commands. [Full CLI reference and examples (Russian)](docs/cli.md).
   truncated to 50 entries.
 
 The Rust TUI exposes these operations through terminal forms and a file picker.
+Downloads use a four-step wizard: URL → existing/new preset or manual setup →
+parameters → review and start. Use Ctrl+S to continue and Esc to go back.
+HTTP block downloads are available with `--http-chunk-size 10M` and in preset
+network settings; an empty value or `0` disables them. This is independent of
+parallel HLS/DASH fragments. See [the download guide](docs/cli.md).
 Electron retains its HTML/CSS interface and compiles from TypeScript.
 See [Rust migration](docs/rust-migration.md) for current terminal controls.
 

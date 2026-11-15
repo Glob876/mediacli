@@ -77,3 +77,56 @@ fn atomic_storage_does_not_lose_parallel_updates() {
         );
     }
 }
+
+#[test]
+fn http_chunks_are_optional_validated_and_available_as_a_cli_flag() {
+    let cfg = config::defaults();
+    for size in ["", "0", "10M", "512K", "1.5M", "1048576"] {
+        let fields = json!({"http_chunk_size":size});
+        let plan =
+            download::build("https://example.com/video", &fields, &cfg, "", false, None).unwrap();
+        let command = &plan.commands[0];
+        let position = command.iter().position(|item| item == "--http-chunk-size");
+        if size.is_empty() || size == "0" {
+            assert!(position.is_none());
+        } else {
+            assert_eq!(command[position.unwrap() + 1], size);
+        }
+    }
+    for size in [
+        "-1M",
+        "NaN",
+        "0M",
+        "1MB",
+        "1e6",
+        "10 M",
+        "--verbose",
+        "0.1",
+        "1..5M",
+    ] {
+        assert!(
+            download::build(
+                "https://example.com/video",
+                &json!({"http_chunk_size":size}),
+                &cfg,
+                "",
+                false,
+                None
+            )
+            .is_err(),
+            "{size}"
+        );
+    }
+    let raw = [
+        "https://example.com/video",
+        "--http-chunk-size",
+        "10M",
+        "--retries",
+        "20",
+    ]
+    .map(str::to_string);
+    let args = mediacli::cli::Arguments::parse(&raw, "download").unwrap();
+    let fields = mediacli::cli::download_options(&args, &cfg).unwrap();
+    assert_eq!(fields["http_chunk_size"], "10M");
+    assert_eq!(fields["retries"], "20");
+}
