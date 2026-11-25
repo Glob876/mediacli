@@ -259,12 +259,109 @@ struct DownloadWizard {
     values: Value,
 }
 
+#[derive(Clone)]
 struct Form {
     title: String,
     action: String,
     fields: Vec<Field>,
     selected: usize,
+    section: Option<usize>,
 }
+impl Form {
+    fn visible_fields(&self) -> Vec<usize> {
+        self.fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| {
+                self.section
+                    .is_none_or(|section| download_section(&field.key) == section)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+}
+
+const DOWNLOAD_SECTIONS: [(&str, &str); 5] = [
+    ("Файлы", "Files"),
+    ("Видео и звук", "Video & audio"),
+    ("Субтитры", "Subtitles"),
+    ("Сеть", "Network"),
+    ("Дополнительно", "Advanced"),
+];
+
+fn download_section(key: &str) -> usize {
+    match key {
+        "url" | "download_mode" | "preset_name" | "output_dir" | "output_template"
+        | "windows_filenames" | "restrict_filenames" | "force_overwrite" | "no_mtime"
+        | "use_archive" => 0,
+        "quality" | "video_preset" | "vcodec" | "fps_limit" | "audio_only" | "audio_format"
+        | "audio_quality" | "thumbnail_format" | "custom_ext" | "custom_flags" => 1,
+        "subs_enabled" | "auto_subs" | "embed_subs" | "sub_langs" => 2,
+        "http_chunk_size"
+        | "concurrent_fragments"
+        | "retries"
+        | "ratelimit"
+        | "cookies_mode"
+        | "cookies_browser"
+        | "cookies_file"
+        | "proxy_mode"
+        | "proxy_url"
+        | "geobypass"
+        | "video_password"
+        | "live_start" => 3,
+        _ => 4,
+    }
+}
+
+fn cycle_section(current: usize, count: usize, key: KeyCode) -> usize {
+    let offset = if key == KeyCode::BackTab {
+        count - 1
+    } else {
+        1
+    };
+    (current + offset) % count
+}
+
+fn draw_sections(
+    frame: &mut ratatui::Frame,
+    area: Rect,
+    titles: &[(&str, &str)],
+    selected: usize,
+    russian: bool,
+    highlight: Style,
+) -> Rect {
+    let height = area.height.min(1);
+    let tabs = Rect::new(area.x, area.y, area.width, height);
+    let content = Rect::new(area.x, area.y + height, area.width, area.height - height);
+    let titles: Vec<_> = titles
+        .iter()
+        .map(|&(ru, en)| if russian { ru } else { en })
+        .collect();
+    let width = titles
+        .iter()
+        .map(|title| title.chars().count() + 2)
+        .sum::<usize>()
+        + titles.len().saturating_sub(1);
+    if width <= usize::from(tabs.width) {
+        frame.render_widget(
+            Tabs::new(titles)
+                .select(selected)
+                .highlight_style(highlight),
+            tabs,
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::raw(" ‹ "),
+                Span::styled(titles[selected], highlight),
+                Span::raw(" › "),
+            ])),
+            tabs,
+        );
+    }
+    content
+}
+
 #[derive(Default)]
 struct Editor {
     pipeline: Pipeline,
@@ -456,7 +553,7 @@ impl App {
         Ok(())
     }
     fn ru(&self) -> bool {
-        string(&self.cfg, "language") == "ru"
+        string(&self.cfg, "language").starts_with("ru")
     }
     fn tr<'a>(&self, ru: &'a str, en: &'a str) -> &'a str {
         if self.ru() { ru } else { en }
@@ -486,6 +583,7 @@ impl App {
             action: action.into(),
             fields,
             selected: 0,
+            section: None,
         });
     }
     fn open(&mut self, command: &str) -> Result<()> {
@@ -708,7 +806,8 @@ impl App {
                 // Include every selected parameter; secrets use the same masking as other forms.
                 for (key, value) in values.as_object().unwrap() {
                     if config::download_fields().get(key).is_some() || key == "thumbnail_format" {
-                        fields.push(Self::field(key, "string", value.clone()));
+                        let kind = if value.is_boolean() { "bool" } else { "string" };
+                        fields.push(Self::field(key, kind, value.clone()));
                     }
                 }
                 fields
@@ -724,6 +823,11 @@ impl App {
             "download-wizard",
             fields,
         );
+        if step >= 2 {
+            let form = self.form.as_mut().unwrap();
+            form.section = Some(0);
+            form.selected = form.visible_fields()[0];
+        }
         Ok(())
     }
 
@@ -1291,7 +1395,6 @@ impl App {
             return Ok(());
         }
         if let Some(mut form) = self.form.take() {
-            let last = form.fields.len().saturating_sub(1);
             if form.action == "download-wizard" {
                 let step = self.download_wizard.as_ref().unwrap().step;
                 if key.code == KeyCode::Esc {
@@ -1309,12 +1412,7 @@ impl App {
                 let advance = (control && matches!(key.code, KeyCode::Char('s') | KeyCode::Enter))
                     || (key.code == KeyCode::Enter && (step == 0 || step == 3));
                 if advance {
-                    let backup = Form {
-                        title: form.title.clone(),
-                        action: form.action.clone(),
-                        fields: form.fields.clone(),
-                        selected: form.selected,
-                    };
+                    let backup = form.clone();
                     if let Err(error) = self.submit(form) {
                         self.form = Some(backup);
                         return Err(error);
@@ -1331,6 +1429,21 @@ impl App {
                     return Ok(());
                 }
             }
+            if let Some(section) = form.section
+                && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            {
+                form.section = Some(cycle_section(section, DOWNLOAD_SECTIONS.len(), key.code));
+                form.selected = form.visible_fields()[0];
+                self.form = Some(form);
+                return Ok(());
+            }
+            let fields = form.visible_fields();
+            let position = fields
+                .iter()
+                .position(|&index| index == form.selected)
+                .unwrap_or(0);
+            let next = fields[(position + 1).min(fields.len() - 1)];
+            let previous = fields[position.saturating_sub(1)];
             match key.code {
                 KeyCode::Esc => return Ok(()),
                 KeyCode::F(5)
@@ -1392,12 +1505,7 @@ impl App {
                     }
                 }
                 KeyCode::Char('s') if control => {
-                    let backup = Form {
-                        title: form.title.clone(),
-                        action: form.action.clone(),
-                        fields: form.fields.clone(),
-                        selected: form.selected,
-                    };
+                    let backup = form.clone();
                     if let Err(error) = self.submit(form) {
                         self.form = Some(backup);
                         return Err(error);
@@ -1415,17 +1523,17 @@ impl App {
                         values = vec!["false".into(), "true".into()];
                     }
                     if values.is_empty() {
-                        if form.action == "setting" && form.selected == last {
+                        if form.action == "setting" && form.selected == next {
                             self.submit(form)?;
                             return Ok(());
                         }
-                        form.selected = (form.selected + 1).min(last);
+                        form.selected = next;
                     } else {
                         self.choice = Some(Choice::new(values, &field.value));
                     }
                 }
-                KeyCode::Tab | KeyCode::Down => form.selected = (form.selected + 1).min(last),
-                KeyCode::BackTab | KeyCode::Up => form.selected = form.selected.saturating_sub(1),
+                KeyCode::Tab | KeyCode::Down => form.selected = next,
+                KeyCode::BackTab | KeyCode::Up => form.selected = previous,
                 KeyCode::Char('u') if control => form.fields[form.selected].value.clear(),
                 KeyCode::Backspace => {
                     form.fields[form.selected].value.pop();
@@ -1503,52 +1611,34 @@ impl App {
         {
             return self.editor.move_history(key.code == KeyCode::Char('y'));
         }
-        if ["home", "settings"].contains(&self.screen.as_str())
-            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
-        {
-            let step = if key.code == KeyCode::BackTab { 2 } else { 1 };
-            self.select_tab((self.tab + step) % 3);
+        if self.screen == "home" && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            self.select_tab(cycle_section(self.tab, 3, key.code));
             return Ok(());
         }
         match self.screen.as_str() {
             "settings" => {
                 let rows = settings::rows(self.settings.category, &self.cfg);
                 match key.code {
+                    KeyCode::Tab | KeyCode::BackTab => {
+                        self.settings.category = cycle_section(
+                            self.settings.category,
+                            settings::CATEGORIES.len(),
+                            key.code,
+                        );
+                        self.settings.selected = 0;
+                    }
                     KeyCode::Up | KeyCode::Char('k') => {
-                        if self.settings.in_values {
-                            self.settings.selected =
-                                (self.settings.selected + rows.len() - 1) % rows.len();
-                        } else {
-                            self.settings.category = (self.settings.category + 3) % 4;
-                            self.settings.selected = 0;
-                        }
+                        self.settings.selected = self.settings.selected.saturating_sub(1);
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
-                        if self.settings.in_values {
-                            self.settings.selected = (self.settings.selected + 1) % rows.len();
-                        } else {
-                            self.settings.category = (self.settings.category + 1) % 4;
-                            self.settings.selected = 0;
-                        }
+                        self.settings.selected = (self.settings.selected + 1).min(rows.len() - 1);
                     }
-                    KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
-                        if self.settings.in_values {
-                            if key.code == KeyCode::Enter {
-                                let key = rows[self.settings.selected.min(rows.len() - 1)].key;
-                                self.edit_setting(key)?;
-                            }
-                        } else {
-                            self.settings.in_values = true;
-                        }
+                    KeyCode::Enter => {
+                        let row = &rows[self.settings.selected.min(rows.len() - 1)];
+                        self.edit_setting(row.key)?;
                     }
-                    KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => {
-                        if self.settings.in_values {
-                            self.settings.in_values = false;
-                        } else {
-                            self.select_tab(1);
-                        }
-                    }
-                    KeyCode::Char('q') => self.select_tab(1),
+                    KeyCode::Esc | KeyCode::Left | KeyCode::Char('h' | 'q') => self.select_tab(1),
+                    KeyCode::Right | KeyCode::Char('l') => self.select_tab(0),
                     _ => {}
                 }
             }
@@ -2053,11 +2143,19 @@ impl App {
             .to_string();
         match self.screen.as_str() {
             "settings" => {
-                settings::draw(frame, body, &self.cfg, &mut self.settings);
+                let content = draw_sections(
+                    frame,
+                    body,
+                    &settings::CATEGORIES,
+                    self.settings.category,
+                    self.ru(),
+                    highlight,
+                );
+                settings::draw(frame, content, &self.cfg, &mut self.settings);
                 footer = self
                     .tr(
-                        "↑↓ Выбор  → / Enter Открыть  ← Назад  Tab Вкладки",
-                        "↑↓ Select  → / Enter Open  ← Back  Tab Tabs",
+                        "Tab / Shift+Tab Вкладки  ↑↓ Выбор  Enter Изменить\n←→ Главные экраны  Esc Назад",
+                        "Tab / Shift+Tab Tabs  ↑↓ Select  Enter Edit\n←→ Main screens  Esc Back",
                     )
                     .into();
             }
@@ -2345,42 +2443,68 @@ impl App {
         if let Some(form) = &self.form {
             frame.render_widget(Clear, body);
             frame.render_widget(Block::default().style(base_style), body);
-            let visible = body.height.saturating_sub(4) as usize;
-            let first = form.selected.saturating_sub(visible.saturating_sub(1));
-            let label_width = form
-                .fields
+            let content = if let Some(section) = form.section {
+                draw_sections(
+                    frame,
+                    body,
+                    &DOWNLOAD_SECTIONS,
+                    section,
+                    self.ru(),
+                    highlight,
+                )
+            } else {
+                body
+            };
+            let indices = form.visible_fields();
+            let position = indices
                 .iter()
-                .map(|field| {
-                    let label = if form.action == "setting" {
-                        settings::label(&self.cfg, &field.key)
+                .position(|&index| index == form.selected)
+                .unwrap_or(0);
+            let borders = if content.height == 2 {
+                Borders::ALL.difference(Borders::BOTTOM)
+            } else {
+                Borders::ALL
+            };
+            let form_block = Block::default()
+                .borders(borders)
+                .title(format!(" {} ", form.title));
+            let visible = usize::from(form_block.inner(content).height);
+            let first = position.saturating_sub(visible.saturating_sub(1));
+            let labels: Vec<_> = indices
+                .iter()
+                .map(|&index| {
+                    let key = &form.fields[index].key;
+                    if form.action == "setting" {
+                        settings::label(&self.cfg, key)
                     } else {
-                        setting_label(&field.key, self.ru()).into()
-                    };
-                    label.chars().count()
+                        setting_label(key, self.ru()).into()
+                    }
                 })
+                .collect();
+            let label_width = labels
+                .iter()
+                .map(|label| label.chars().count())
                 .max()
                 .unwrap_or(0)
-                .min((body.width.saturating_sub(8) / 2) as usize);
-            let lines: Vec<_> = form
-                .fields
+                .min((content.width.saturating_sub(8) * 3 / 5) as usize);
+            let lines: Vec<_> = indices
                 .iter()
-                .enumerate()
+                .zip(labels)
                 .skip(first)
                 .take(visible)
-                .map(|(index, field)| {
-                    let value = if field.key.contains("password") || field.key == "proxy_url" {
+                .map(|(&index, label)| {
+                    let field = &form.fields[index];
+                    let value = if form.action == "download-wizard" {
+                        download_field_value(
+                            &field.key,
+                            &field.value,
+                            field.kind == "bool",
+                            &self.cfg,
+                        )
+                    } else if field.key.contains("password") || field.key == "proxy_url" {
                         "•".repeat(field.value.chars().count())
                     } else {
-                        if field.key == "download_mode" {
-                            download_mode_label(&field.value, &self.cfg)
-                        } else {
-                            field.value.clone()
-                        }
-                    };
-                    let label = if form.action == "setting" {
-                        settings::label(&self.cfg, &field.key)
-                    } else {
-                        setting_label(&field.key, self.ru()).into()
+                        field.value.clone()
                     };
                     let label: String = label.chars().take(label_width).collect();
                     let padded = format!(" {:width$} │ ", label, width = label_width);
@@ -2404,16 +2528,15 @@ impl App {
                     version,
                 );
             }
+            frame.render_widget(Paragraph::new(lines).block(form_block), content);
             frame.render_widget(
-                Paragraph::new(lines).block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(format!(" {} ", form.title)),
-                ),
-                body,
-            );
-            frame.render_widget(
-                Paragraph::new(if form.action == "download-wizard" {
+                Paragraph::new(if form.section.is_some() {
+                    if self.download_wizard.as_ref().is_some_and(|wizard| wizard.step == 3) {
+                        self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля\nEnter Запустить  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields\nEnter Start  Esc Back")
+                    } else {
+                        self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля  Enter Выбор  Space Вкл./выкл.\nF2 Файлы  Ctrl+U Очистить  Ctrl+S Далее  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields  Enter Choices  Space Toggle\nF2 Files  Ctrl+U Clear  Ctrl+S Next  Esc Back")
+                    }
+                } else if form.action == "download-wizard" {
                     self.tr("Ctrl+S Далее / запуск  Enter Список  ↑↓ Поле  ←→ Вариант  F2 Файлы  Esc Назад", "Ctrl+S Next / start  Enter Choices  ↑↓ Field  ←→ Choice  F2 Files  Esc Back")
                 } else { self.tr(
                     "↑↓ Поле  Enter Список  ←→ Вариант  F2 Файлы  Ctrl+U Очистить  Ctrl+S Применить  F5 Сохранить набор  Esc Отмена",
@@ -2425,11 +2548,8 @@ impl App {
         }
         if let Some(choice) = &self.choice {
             let mut popup = centered(area, 65, 70);
-            let title = self
-                .form
-                .as_ref()
-                .map(|form| form.fields[form.selected].key.as_str())
-                .unwrap_or("");
+            let field = self.form.as_ref().map(|form| &form.fields[form.selected]);
+            let title = field.map_or("", |field| field.key.as_str());
             if title == "progress_style" {
                 popup.height = popup.height.min(choice.values.len() as u16 + 7);
                 popup.y = area.y + (area.height - popup.height) / 2;
@@ -2437,6 +2557,10 @@ impl App {
             frame.render_widget(Clear, popup);
             frame.render_widget(Block::default().style(base_style), popup);
             let show_preview = title == "progress_style" && popup.height >= 8;
+            let wizard_choice = self
+                .form
+                .as_ref()
+                .is_some_and(|form| form.action == "download-wizard");
             let regions = if show_preview {
                 Layout::default()
                     .constraints([
@@ -2460,8 +2584,13 @@ impl App {
                     } else {
                         json!(value)
                     };
-                    ListItem::new(if title == "download_mode" {
-                        download_mode_label(value, &self.cfg)
+                    ListItem::new(if wizard_choice {
+                        download_field_value(
+                            title,
+                            value,
+                            field.is_some_and(|field| field.kind == "bool"),
+                            &self.cfg,
+                        )
                     } else {
                         settings::value(&config, title)
                     })
@@ -2477,6 +2606,8 @@ impl App {
                                 .is_some_and(|form| form.action == "setting")
                             {
                                 settings::label(&self.cfg, title)
+                            } else if wizard_choice {
+                                setting_label(title, self.ru()).into()
                             } else {
                                 title.into()
                             },
@@ -2772,6 +2903,45 @@ fn download_mode_label(mode: &str, cfg: &Value) -> String {
     }
 }
 
+fn download_field_value(key: &str, value: &str, boolean: bool, cfg: &Value) -> String {
+    let russian = string(cfg, "language").starts_with("ru");
+    if key == "download_mode" {
+        return download_mode_label(value, cfg);
+    }
+    if key == "proxy_url" || key == "video_password" {
+        return "•".repeat(value.chars().count());
+    }
+    if boolean {
+        return match (value == "true", russian) {
+            (true, true) => "Вкл.",
+            (false, true) => "Выкл.",
+            (true, false) => "On",
+            (false, false) => "Off",
+        }
+        .into();
+    }
+    if [
+        "video_preset",
+        "thumbnail_format",
+        "cookies_mode",
+        "proxy_mode",
+    ]
+    .contains(&key)
+    {
+        let config = json!({"language": cfg["language"], key: value});
+        return settings::value(&config, key);
+    }
+    let label = match (key, value) {
+        ("vcodec", "auto") => ("Авто", "Auto"),
+        ("http_chunk_size", "" | "0") | ("sponsorblock", "off") => ("Выкл.", "Off"),
+        ("quality", "") => ("Лучшая доступная", "Best available"),
+        ("sponsorblock", "remove") => ("Вырезать сегменты", "Remove segments"),
+        ("sponsorblock", "mark") => ("Отметить сегменты", "Mark segments"),
+        _ => return value.into(),
+    };
+    if russian { label.0 } else { label.1 }.into()
+}
+
 fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
     if action == "download-wizard" && key == "download_mode" {
         let mut values = vec!["manual".into(), "create".into()];
@@ -2826,8 +2996,11 @@ fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
         "concurrent_fragments" => vec!["2", "4", "8", "16"],
         "http_chunk_size" => vec!["", "1M", "5M", "10M", "20M"],
         "language" => vec!["ru", "en", "en-US", "en-GB"],
+        "cookies_mode" if action == "download-wizard" => vec!["default", "none", "file", "browser"],
         "cookies_mode" => vec!["none", "file", "browser"],
+        "proxy_mode" if action == "download-wizard" => vec!["default", "system", "none", "custom"],
         "proxy_mode" => vec!["system", "none", "custom"],
+        "sponsorblock" if action == "download-wizard" => vec!["off", "remove", "mark"],
         "transcode_mode" => vec!["embedded", "external"],
         "logo_mode" => vec!["ascii", "image", "none"],
         "vcodec" => vec![
@@ -2913,15 +3086,88 @@ fn tools_width(width: u16, russian: bool) -> u16 {
 fn setting_label(key: &str, russian: bool) -> &str {
     match (key, russian) {
         ("url", _) => "URL",
-        ("output_dir", true) => "Папка",
-        ("quality", true) => "Высота видео (пусто — лучшая)",
-        ("video_preset", true) => "Формат обработки видео",
+        ("output_dir", true) => "Куда сохранить",
+        ("output_dir", false) => "Save to",
+        ("output_template", true) => "Шаблон имени файла",
+        ("output_template", false) => "File name template",
+        ("quality", true) => "Макс. высота видео",
+        ("quality", false) => "Max video height",
+        ("video_preset", true) => "Профиль обработки видео",
+        ("video_preset", false) => "Video conversion profile",
+        ("vcodec", true) => "Предпочитаемый видеокодек",
+        ("vcodec", false) => "Preferred video codec",
+        ("fps_limit", true) => "Макс. частота кадров",
+        ("fps_limit", false) => "Max frame rate",
         ("audio_only", true) => "Только аудио",
+        ("audio_only", false) => "Audio only",
         ("audio_format", true) => "Формат аудио",
-        ("http_chunk_size", true) => "HTTP-блок (10M; пусто — выкл.)",
-        ("http_chunk_size", false) => "HTTP chunk (10M; empty disables)",
+        ("audio_format", false) => "Audio format",
+        ("audio_quality", true) => "Качество аудио",
+        ("audio_quality", false) => "Audio quality",
+        ("thumbnail_format", true) => "Формат обложки",
+        ("thumbnail_format", false) => "Thumbnail format",
+        ("http_chunk_size", true) => "Размер блока HTTP",
+        ("http_chunk_size", false) => "HTTP chunk size",
         ("preset_name", true) => "Название пресета",
         ("preset_name", false) => "Preset name",
+        ("windows_filenames", true) => "Имена файлов для Windows",
+        ("windows_filenames", false) => "Windows-compatible names",
+        ("restrict_filenames", true) => "Простые имена файлов",
+        ("restrict_filenames", false) => "Simple file names",
+        ("force_overwrite", true) => "Заменять существующие файлы",
+        ("force_overwrite", false) => "Overwrite existing files",
+        ("no_mtime", true) => "Использовать дату загрузки",
+        ("no_mtime", false) => "Use download date",
+        ("use_archive", true) => "Пропускать скачанное",
+        ("use_archive", false) => "Skip items already downloaded",
+        ("subs_enabled", true) => "Скачивать субтитры",
+        ("subs_enabled", false) => "Download subtitles",
+        ("auto_subs", true) => "Автоматические субтитры",
+        ("auto_subs", false) => "Auto-generated subtitles",
+        ("embed_subs", true) => "Встраивать субтитры",
+        ("embed_subs", false) => "Embed subtitles",
+        ("sub_langs", true) => "Языки субтитров",
+        ("sub_langs", false) => "Subtitle languages",
+        ("concurrent_fragments", true) => "Фрагментов одновременно",
+        ("concurrent_fragments", false) => "Concurrent fragments",
+        ("retries", true) => "Повторные попытки",
+        ("retries", false) => "Retry attempts",
+        ("ratelimit", true) => "Ограничение скорости",
+        ("ratelimit", false) => "Speed limit",
+        ("cookies_mode", true) => "Авторизация через cookies",
+        ("cookies_mode", false) => "Sign in with cookies",
+        ("cookies_browser", true) => "Браузер для cookies",
+        ("cookies_browser", false) => "Browser for cookies",
+        ("cookies_file", true) => "Файл cookies",
+        ("cookies_file", false) => "Cookies file",
+        ("proxy_mode", true) => "Подключение через прокси",
+        ("proxy_mode", false) => "Proxy connection",
+        ("proxy_url", true) => "Адрес прокси",
+        ("proxy_url", false) => "Proxy address",
+        ("geobypass", true) => "Обход ограничений по региону",
+        ("geobypass", false) => "Bypass region restrictions",
+        ("video_password", true) => "Пароль видео",
+        ("video_password", false) => "Video password",
+        ("live_start", true) => "Скачать трансляцию с начала",
+        ("live_start", false) => "Download stream from beginning",
+        ("embed_metadata", true) => "Встраивать метаданные",
+        ("embed_metadata", false) => "Embed metadata",
+        ("embed_thumbnail", true) => "Встраивать обложку",
+        ("embed_thumbnail", false) => "Embed thumbnail",
+        ("embed_chapters", true) => "Встраивать главы",
+        ("embed_chapters", false) => "Embed chapters",
+        ("split_chapters", true) => "Делить файл по главам",
+        ("split_chapters", false) => "Split file by chapter",
+        ("write_extra", true) => "Сохранять описание и обложку",
+        ("write_extra", false) => "Save description and thumbnail",
+        ("sponsorblock", true) => "Рекламные сегменты (SponsorBlock)",
+        ("sponsorblock", false) => "SponsorBlock segments",
+        ("download_section", true) => "Отрезок по времени",
+        ("download_section", false) => "Time range to download",
+        ("custom_ext", true) => "Расширение файла",
+        ("custom_ext", false) => "File extension",
+        ("custom_flags", true) => "Аргументы FFmpeg",
+        ("custom_flags", false) => "FFmpeg arguments",
         ("download_mode", true) => "Пресет / ручная настройка",
         ("download_mode", false) => "Preset / manual setup",
         ("use_terminal_palette", true) => "Палитра цветов терминала",
@@ -3146,13 +3392,13 @@ mod tests {
         let mut app = app();
         app.open("settings").unwrap();
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-        for category in 0..4 {
+        for category in 0..settings::CATEGORIES.len() {
             app.settings.category = category;
             app.settings.selected = settings::rows(category, &app.cfg).len() - 1;
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let buffer = terminal.backend().buffer();
             for (offset, character) in crate::VERSION.chars().enumerate() {
-                let cell = &buffer[(2 + offset as u16, 20)];
+                let cell = &buffer[(2 + offset as u16, 21)];
                 assert_eq!(cell.symbol(), character.to_string());
                 assert_eq!(cell.fg, ratatui::style::Color::DarkGray);
             }
@@ -3191,72 +3437,133 @@ mod tests {
     }
 
     #[test]
-    fn settings_is_a_direct_tab_with_the_original_four_sections() {
+    fn settings_tabs_cycle_locally_and_open_the_selected_field() {
         let mut app = app();
         app.cfg["language"] = json!("ru");
-        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
-            .unwrap();
-        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
-            .unwrap();
+        for _ in 0..2 {
+            app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+                .unwrap();
+        }
         assert_eq!(app.screen, "settings");
         assert_eq!(app.tab, 2);
-        assert!(app.form.is_none());
-        assert_eq!(
-            settings::categories(&app.cfg),
-            vec![
-                "Основные и Вывод",
-                "Видео и Аудио (Кодеки)",
-                "Сеть и Ускорение",
-                "Интерфейс и Система"
-            ]
-        );
-        assert_eq!(
-            settings::rows(0, &app.cfg)
-                .iter()
-                .map(|row| row.key)
-                .collect::<Vec<_>>(),
-            vec![
-                "download_dir",
-                "language",
-                "cookies",
-                "proxy",
-                "use_archive"
-            ]
-        );
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
             .unwrap();
-        assert_eq!(app.settings.category, 1);
-        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
+        assert_eq!(app.settings.category, 0);
+        assert_eq!(app.settings.selected, 1);
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
             .unwrap();
-        assert!(app.settings.in_values);
+        assert_eq!(app.settings.category, 3);
+        assert_eq!(app.settings.selected, 0);
+        for _ in 0..2 {
+            app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+                .unwrap();
+        }
+        assert_eq!(app.settings.category, 1);
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
         assert_eq!(app.form.as_ref().unwrap().fields[0].key, "video_preset");
         assert!(app.choice.is_some());
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-            .unwrap();
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-            .unwrap();
-        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
-            .unwrap();
+        for _ in 0..3 {
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap();
+        }
         assert_eq!(app.screen, "home");
-        assert_eq!(app.tab, 0);
+        assert_eq!(app.tab, 1);
     }
 
     #[test]
-    fn settings_columns_align_values_and_tools_are_compact() {
+    fn settings_render_command_line_flags_only_when_enabled() {
         let mut app = app();
         app.cfg["language"] = json!("ru");
         app.open("settings").unwrap();
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        let buffer = terminal.backend().buffer();
-        let value_column = (0..140).find(|x| buffer[(*x, 7)].symbol() == "Р").unwrap();
-        assert_eq!(buffer[(value_column, 6)].symbol(), "/");
+        for show_flags in [true, false] {
+            app.cfg["show_cli_flags"] = json!(show_flags);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let rendered = buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert_eq!(rendered.contains("[--download-archive]"), show_flags);
+            assert!(rendered.contains("Общие"));
+            assert!(rendered.contains("Интерфейс"));
+            let value_column = (0..140).find(|x| buffer[(*x, 6)].symbol() == "Р").unwrap();
+            assert_eq!(buffer[(value_column, 5)].symbol(), "/");
+        }
         assert_eq!(tools_width(140, true), 30);
         app.select_tab(0);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), "└");
+    }
+
+    #[test]
+    fn download_tabs_keep_changes_and_show_them_in_review() {
+        let mut app = app();
+        app.open("download").unwrap();
+        app.form.as_mut().unwrap().fields[0].value = "https://example.com/video".into();
+        next_download(&mut app);
+        app.form.as_mut().unwrap().fields[0].value = "manual".into();
+        next_download(&mut app);
+
+        let form = app.form.as_ref().unwrap();
+        assert_eq!(form.fields[form.selected].key, "output_dir");
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
+            .unwrap();
+        assert_eq!(app.form.as_ref().unwrap().section, Some(4));
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        for character in "720".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
+                .unwrap();
+        }
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        let form = app.form.as_ref().unwrap();
+        assert_eq!(form.fields[form.selected].key, "http_chunk_size");
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
+            .unwrap();
+        let form = app.form.as_ref().unwrap();
+        assert_eq!(form.fields[form.selected].value, "720");
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
+            .unwrap();
+        let form = app.form.as_ref().unwrap();
+        assert_eq!(form.fields[form.selected].key, "video_preset");
+        next_download(&mut app);
+
+        let wizard = app.download_wizard.as_ref().unwrap();
+        assert_eq!(wizard.step, 3);
+        assert_eq!(wizard.values["quality"], "720");
+        assert_eq!(wizard.values["http_chunk_size"], "1M");
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        for (width, height) in [(24, 8), (80, 24)] {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let rendered = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(rendered.contains("Video & audio"));
+            if width == 80 {
+                assert!(rendered.contains("Max video height"));
+                assert!(rendered.contains("720"));
+                assert!(!rendered.contains("HTTP chunk size"));
+            }
+        }
     }
 
     #[test]

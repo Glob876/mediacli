@@ -1,10 +1,10 @@
-//! Settings categories, order and wording follow origin/main's ScreenSettingsVertical.
+//! TUI settings, grouped by purpose.
 use crate::config::{self, boolean, string};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Rect},
     style::{Modifier, Style},
-    widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState},
+    widgets::{Cell, Paragraph, Row, Table, TableState},
 };
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -13,7 +13,6 @@ use std::sync::OnceLock;
 pub struct Navigation {
     pub category: usize,
     pub selected: usize,
-    pub in_values: bool,
 }
 
 pub struct Setting {
@@ -39,12 +38,12 @@ pub fn text(config: &Value, key: &str) -> String {
     locale[key].as_str().unwrap_or(key).to_string()
 }
 
-pub fn categories(config: &Value) -> Vec<String> {
-    ["tab_set_gen", "tab_set_conv", "tab_set_accel", "tab_set_ui"]
-        .iter()
-        .map(|key| text(config, key))
-        .collect()
-}
+pub const CATEGORIES: [(&str, &str); 4] = [
+    ("Общие", "General"),
+    ("Медиа", "Media"),
+    ("Сеть", "Network"),
+    ("Интерфейс", "Interface"),
+];
 
 pub fn value(config: &Value, key: &str) -> String {
     if key == "use_terminal_bg" {
@@ -83,8 +82,18 @@ pub fn value(config: &Value, key: &str) -> String {
             "browser" => string(config, "cookies_browser"),
             _ => text(config, "cookies_mode_none"),
         },
-        "proxy" | "proxy_mode" => text(config, &format!("proxy_{}", string(config, "proxy_mode"))),
-        "cookies_mode" => text(config, &format!("cookies_mode_{}", string(config, key))),
+        "proxy" | "proxy_mode" if config["proxy_mode"] != "default" => {
+            text(config, &format!("proxy_{}", string(config, "proxy_mode")))
+        }
+        "cookies_mode" if config[key] != "default" => {
+            text(config, &format!("cookies_mode_{}", string(config, key)))
+        }
+        "cookies_mode" | "proxy_mode" => if string(config, "language").starts_with("ru") {
+            "Как в настройках программы"
+        } else {
+            "Use program settings"
+        }
+        .into(),
         "transcode_mode" => text(
             config,
             if config[key] == "external" {
@@ -157,14 +166,26 @@ pub fn rows(category: usize, config: &Value) -> Vec<Setting> {
         0 => vec![
             item(config, "download_dir", "settings_download_dir", "-o"),
             item(config, "language", "settings_language", "i18n"),
-            item(config, "cookies", "settings_cookies", "--cookies"),
-            item(config, "proxy", "settings_proxy", "--proxy"),
             item(
                 config,
                 "use_archive",
                 "settings_archive",
                 "--download-archive",
             ),
+            item(config, "no_mtime", "settings_no_mtime", "--no-mtime"),
+            item(
+                config,
+                "windows_filenames",
+                "settings_win_names",
+                "--windows-filenames",
+            ),
+            item(
+                config,
+                "bg_queue_max",
+                "settings_bg_queue_max",
+                "queue_slots",
+            ),
+            item(config, "reset", "settings_reset", "factory_wipe"),
         ],
         1 => vec![
             item(config, "video_preset", "settings_preset", "--recode-video"),
@@ -207,13 +228,8 @@ pub fn rows(category: usize, config: &Value) -> Vec<Setting> {
                 "settings_accel_frags",
                 "--concurrent-fragments",
             ),
-            item(config, "no_mtime", "settings_no_mtime", "--no-mtime"),
-            item(
-                config,
-                "windows_filenames",
-                "settings_win_names",
-                "--windows-filenames",
-            ),
+            item(config, "cookies", "settings_cookies", "--cookies"),
+            item(config, "proxy", "settings_proxy", "--proxy"),
         ],
         _ => {
             let mut rows = vec![
@@ -231,12 +247,17 @@ pub fn rows(category: usize, config: &Value) -> Vec<Setting> {
                     tag: "ANSI",
                 },
                 item(config, "progress_style", "settings_style", "style"),
-                item(
-                    config,
-                    "bg_queue_max",
-                    "settings_bg_queue_max",
-                    "queue_slots",
-                ),
+                Setting {
+                    key: "show_cli_flags",
+                    label: if string(config, "language").starts_with("ru") {
+                        "Показывать флаги командной строки"
+                    } else {
+                        "Show command-line flags"
+                    }
+                    .into(),
+                    value: value(config, "show_cli_flags"),
+                    tag: "",
+                },
                 item(config, "logo_mode", "settings_logo_mode", "logo"),
             ];
             if config["logo_mode"] == "ascii" {
@@ -260,7 +281,6 @@ pub fn rows(category: usize, config: &Value) -> Vec<Setting> {
                     "image",
                 ));
             }
-            rows.push(item(config, "reset", "settings_reset", "factory_wipe"));
             rows
         }
     }
@@ -281,7 +301,7 @@ pub fn label(config: &Value, key: &str) -> String {
         "cookies_file" => text(config, "cookiesFile"),
         "proxy_mode" => text(config, "proxy"),
         "proxy_url" => text(config, "proxyUrl"),
-        _ => (0..4)
+        _ => (0..CATEGORIES.len())
             .flat_map(|category| rows(category, config))
             .find(|row| row.key == key)
             .map(|row| row.label)
@@ -297,56 +317,27 @@ pub fn draw(frame: &mut Frame, area: Rect, config: &Value, navigation: &mut Navi
     let selected = base
         .fg(colors.accent)
         .add_modifier(Modifier::BOLD | Modifier::REVERSED);
-    let sidebar_width = 28.min((area.width / 2).max(10));
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(sidebar_width), Constraint::Min(1)])
-        .split(area);
-    let sidebar = Block::default()
-        .borders(Borders::RIGHT)
-        .style(base.fg(colors.muted));
-    let sidebar_inner = sidebar.inner(columns[0]);
-    frame.render_widget(sidebar, columns[0]);
-    let sidebar_content = Rect::new(
-        sidebar_inner.x + 1,
-        sidebar_inner.y + 1,
-        sidebar_inner.width.saturating_sub(2),
-        sidebar_inner.height.saturating_sub(3),
-    );
-    let items: Vec<_> = categories(config).into_iter().map(ListItem::new).collect();
-    navigation.category = navigation.category.min(3);
-    frame.render_stateful_widget(
-        List::new(items)
-            .style(base)
-            .highlight_style(if navigation.in_values {
-                base.fg(colors.accent).add_modifier(Modifier::BOLD)
-            } else {
-                selected
-            })
-            .highlight_symbol("► "),
-        sidebar_content,
-        &mut ListState::default().with_selected(Some(navigation.category)),
-    );
-    if sidebar_inner.height >= 2 {
+    let show_version = area.height >= 6;
+    if show_version {
         frame.render_widget(
             Paragraph::new(crate::VERSION).style(base.fg(colors.muted)),
             Rect::new(
-                sidebar_inner.x + 2,
-                sidebar_inner.bottom() - 2,
-                sidebar_inner.width.saturating_sub(3),
+                area.x + 2,
+                area.bottom() - 1,
+                area.width.saturating_sub(2),
                 1,
             ),
         );
     }
     let content = Rect::new(
-        columns[1].x + 2,
-        columns[1].y + 1,
-        columns[1].width.saturating_sub(4),
-        columns[1].height.saturating_sub(2),
+        area.x + 1,
+        area.y,
+        area.width.saturating_sub(2),
+        area.height - u16::from(show_version),
     );
     let settings = rows(navigation.category, config);
     navigation.selected = navigation.selected.min(settings.len().saturating_sub(1));
-    let show_tags = content.width >= 110;
+    let show_tags = boolean(config, "show_cli_flags") && content.width >= 110;
     let label_width = (content.width * 55 / 100).clamp(12, 45);
     let mut widths = vec![Constraint::Length(label_width), Constraint::Min(8)];
     if show_tags {
@@ -360,7 +351,12 @@ pub fn draw(frame: &mut Frame, area: Rect, config: &Value, navigation: &mut Navi
                 Cell::from(setting.value.clone()).style(base.fg(colors.accent)),
             ];
             if show_tags {
-                cells.push(Cell::from(format!("[{}]", setting.tag)).style(base.fg(colors.muted)));
+                let tag = if setting.tag.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", setting.tag)
+                };
+                cells.push(Cell::from(tag).style(base.fg(colors.muted)));
             }
             Row::new(cells)
         })
@@ -377,15 +373,13 @@ pub fn draw(frame: &mut Frame, area: Rect, config: &Value, navigation: &mut Navi
     if show_tags {
         headers.push("");
     }
-    let table = Table::new(table_rows, widths)
-        .column_spacing(2)
-        .header(
-            Row::new(headers)
-                .style(base.fg(colors.muted))
-                .bottom_margin(1),
-        )
-        .row_highlight_style(if navigation.in_values { selected } else { base })
-        .highlight_symbol(if navigation.in_values { "> " } else { "  " });
+    let mut table = Table::new(table_rows, widths)
+        .column_spacing(1)
+        .row_highlight_style(selected)
+        .highlight_symbol("› ");
+    if content.height >= 3 {
+        table = table.header(Row::new(headers).style(base.fg(colors.muted)));
+    }
     frame.render_stateful_widget(
         table,
         content,

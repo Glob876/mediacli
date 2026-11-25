@@ -74,5 +74,6 @@
   "accent_color": "#bfff00",
   "ffmpeg_path": "",
   "show_home_logo": true,
-  "use_terminal_palette": false
+  "use_terminal_palette": false,
+  "show_cli_flags": true
 }

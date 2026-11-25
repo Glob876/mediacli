@@ -68,19 +68,21 @@ as well. Windows uses `taskkill /T` for the child tree.
 
 ## Terminal controls
 
-- Left/right or Tab switch the Downloads, Media and Settings tabs.
-  Settings opens directly as the four sections from the previous TUI:
-  General & Output, Video & Audio (Codecs), Network & Acceleration,
-  Interface & System. Up/down selects a section, Right/Enter enters its
-  setting table, Left returns to sections, Tab switches the main tab.
-  Boolean settings toggle immediately; choices open at the saved value.
-  The Tools sidebar uses its content width, capped at 34 columns,
-  and its height follows the number of tools.
+- Left/right switch the main tabs. In Downloads and Media, Tab also switches
+  the main tab.
+- In program settings, Tab and Shift+Tab cycle through General, Media, Network
+  and Interface. Up/down selects a setting. Enter edits the selected setting
+  or toggles it immediately. Interface includes Show command-line flags,
+  which controls the flag column on wide terminals.
+- The download wizard groups setup and review into Files, Video & audio,
+  Subtitles, Network and Advanced. Tab and Shift+Tab switch sections.
+  Up/down selects a field, and Ctrl+S moves to review with changes from all
+  sections.
 - Ctrl+P or F12 searches actions in Russian or English.
-- Forms: up/down or Tab selects a field, Enter opens choices at the current value, left/right cycles known choices,
-  Space toggles booleans, Ctrl+U clears, F2 opens the file picker, Ctrl+S applies.
-  F5 saves the current download form as a preset; the Presets screen applies,
-  renames and deletes saved download/media presets.
+- In other forms, up/down or Tab selects a field. Enter opens choices at the
+  current value, left/right cycles known choices, Space toggles booleans,
+  Ctrl+U clears, F2 opens the file picker and Ctrl+S applies.
+  The Presets screen applies, renames and deletes saved download/media presets.
 - Picker: Enter opens a directory or selects a file; Alt+Enter selects the
   current directory; Backspace opens its parent.
 - Queue: C or Ctrl+C cancels, R retries the complete command sequence,
