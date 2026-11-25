@@ -35,7 +35,11 @@ TARGET_PATH="$PROJECT_DIR/dist/$BIN_NAME"
 
 # Cargo tracks source changes, compiler options and dependency changes itself.
 echo "Building MediaCLI..."
-cargo build --release --locked >> "$LOG_FILE" 2>&1
+cargo_options=()
+if [ -t 2 ]; then
+    cargo_options+=(--config 'term.progress.when="always"' --config "term.progress.width=${COLUMNS:-80}")
+fi
+cargo "${cargo_options[@]}" build --release --locked 2>&1 | tee -a "$LOG_FILE" >&2
 temporary_path=$(mktemp "$PROJECT_DIR/dist/.mediacli.XXXXXX")
 trap 'rm -f "$temporary_path"' EXIT
 cp -p "target/release/$BIN_NAME" "$temporary_path"
