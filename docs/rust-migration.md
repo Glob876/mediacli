@@ -74,6 +74,8 @@ as well. Windows uses `taskkill /T` for the child tree.
   and Interface. Up/down selects a setting. Enter edits the selected setting
   or toggles it immediately. Interface includes Show command-line flags,
   which controls the flag column on wide terminals.
+- On the preset step of the download wizard, up/down selects a preset or
+  setup mode, and Enter proceeds to its parameters.
 - The download wizard groups setup and review into Files, Video & audio,
   Subtitles, Network and Advanced. Tab and Shift+Tab switch sections.
   Up/down selects a field, and Ctrl+S moves to review with changes from all

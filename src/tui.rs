@@ -257,6 +257,7 @@ struct DownloadWizard {
     step: usize,
     mode: String,
     values: Value,
+    preset_choice: Option<Choice>,
 }
 
 #[derive(Clone)]
@@ -545,7 +546,7 @@ impl App {
         self.form(&settings::label(&self.cfg, key), "setting", fields);
         if let Some(form) = &self.form {
             let field = &form.fields[0];
-            let choices = field_choices("setting", &field.key, &self.cfg);
+            let choices = field_choices("setting", &field.key);
             if !choices.is_empty() {
                 self.choice = Some(Choice::new(choices, &field.value));
             }
@@ -631,6 +632,7 @@ impl App {
                     step: 0,
                     mode: String::new(),
                     values,
+                    preset_choice: None,
                 });
                 self.download_step()?;
             }
@@ -743,14 +745,28 @@ impl App {
     fn download_step(&mut self) -> Result<()> {
         let wizard = self
             .download_wizard
-            .as_ref()
+            .as_mut()
             .context("download wizard is closed")?;
         let step = wizard.step;
+        wizard.preset_choice = None;
+        if step == 1 {
+            let mut values = vec!["manual".into(), "create".into()];
+            if let Some(presets) = self.cfg["download_presets"].as_array() {
+                values.extend(presets.iter().map(|preset| string(preset, "id")));
+            }
+            let selected = values
+                .iter()
+                .position(|mode| mode == &wizard.mode)
+                .unwrap_or(0);
+            wizard.preset_choice = Some(Choice { values, selected });
+            self.form = None;
+            return Ok(());
+        }
+
         let values = wizard.values.clone();
         let mode = wizard.mode.clone();
         let fields = match step {
             0 => vec![Self::field("url", "string", values["url"].clone())],
-            1 => vec![Self::field("download_mode", "string", json!(mode))],
             2 => {
                 let mut fields = Vec::new();
                 if mode == "create" {
@@ -813,16 +829,12 @@ impl App {
                 fields
             }
         };
-        let names = if self.ru() {
-            ["URL", "Выбор пресета", "Параметры", "Проверка и запуск"]
-        } else {
-            ["URL", "Choose preset", "Parameters", "Review and start"]
+        let title = match step {
+            0 => "1/4 — URL",
+            2 => self.tr("3/4 — Параметры", "3/4 — Parameters"),
+            _ => self.tr("4/4 — Проверка и запуск", "4/4 — Review and start"),
         };
-        self.form(
-            &format!("{}/4 — {}", step + 1, names[step]),
-            "download-wizard",
-            fields,
-        );
+        self.form(title, "download-wizard", fields);
         if step >= 2 {
             let form = self.form.as_mut().unwrap();
             form.section = Some(0);
@@ -1394,6 +1406,26 @@ impl App {
             self.choice = Some(choice);
             return Ok(());
         }
+        if let Some(wizard) = self.download_wizard.as_mut()
+            && let Some(choice) = wizard.preset_choice.as_mut()
+        {
+            match key.code {
+                KeyCode::Up => choice.selected = choice.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    choice.selected = (choice.selected + 1).min(choice.values.len() - 1)
+                }
+                KeyCode::Enter => {
+                    let mode = choice.values[choice.selected].clone();
+                    return self.advance_download(&json!({"download_mode": mode}));
+                }
+                KeyCode::Esc => {
+                    wizard.step -= 1;
+                    return self.download_step();
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
         if let Some(mut form) = self.form.take() {
             if form.action == "download-wizard" {
                 let step = self.download_wizard.as_ref().unwrap().step;
@@ -1492,7 +1524,7 @@ impl App {
                 }
                 KeyCode::Left | KeyCode::Right => {
                     let field = &mut form.fields[form.selected];
-                    let choices = field_choices(&form.action, &field.key, &self.cfg);
+                    let choices = field_choices(&form.action, &field.key);
                     if !choices.is_empty() {
                         let current = choices.iter().position(|value| value == &field.value);
                         let next = match (current, key.code) {
@@ -1518,7 +1550,7 @@ impl App {
                 }
                 KeyCode::Enter => {
                     let field = &form.fields[form.selected];
-                    let mut values = field_choices(&form.action, &field.key, &self.cfg);
+                    let mut values = field_choices(&form.action, &field.key);
                     if field.kind == "bool" {
                         values = vec!["false".into(), "true".into()];
                     }
@@ -2440,6 +2472,39 @@ impl App {
             ),
         }
         frame.render_widget(Paragraph::new(footer).style(style), layout[2]);
+        if let Some(choice) = self
+            .download_wizard
+            .as_ref()
+            .and_then(|wizard| wizard.preset_choice.as_ref())
+        {
+            frame.render_widget(Clear, body);
+            let items: Vec<_> = choice
+                .values
+                .iter()
+                .map(|mode| ListItem::new(download_mode_label(mode, &self.cfg)))
+                .collect();
+            frame.render_stateful_widget(
+                List::new(items)
+                    .style(base_style)
+                    .block(
+                        Block::bordered()
+                            .title(self.tr(" 2/4 — Выбор пресета ", " 2/4 — Choose preset ")),
+                    )
+                    .highlight_style(highlight)
+                    .highlight_symbol("› "),
+                body,
+                &mut ListState::default().with_selected(Some(choice.selected)),
+            );
+            frame.render_widget(Clear, layout[2]);
+            frame.render_widget(
+                Paragraph::new(self.tr(
+                    "↑↓ Выбор  Enter Далее\nEsc Назад",
+                    "↑↓ Select  Enter Next\nEsc Back",
+                ))
+                .style(style),
+                layout[2],
+            );
+        }
         if let Some(form) = &self.form {
             frame.render_widget(Clear, body);
             frame.render_widget(Block::default().style(base_style), body);
@@ -2537,7 +2602,7 @@ impl App {
                         self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля  Enter Выбор  Space Вкл./выкл.\nF2 Файлы  Ctrl+U Очистить  Ctrl+S Далее  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields  Enter Choices  Space Toggle\nF2 Files  Ctrl+U Clear  Ctrl+S Next  Esc Back")
                     }
                 } else if form.action == "download-wizard" {
-                    self.tr("Ctrl+S Далее / запуск  Enter Список  ↑↓ Поле  ←→ Вариант  F2 Файлы  Esc Назад", "Ctrl+S Next / start  Enter Choices  ↑↓ Field  ←→ Choice  F2 Files  Esc Back")
+                    self.tr("Enter Далее  Ctrl+U Очистить  Esc Назад", "Enter Next  Ctrl+U Clear  Esc Back")
                 } else { self.tr(
                     "↑↓ Поле  Enter Список  ←→ Вариант  F2 Файлы  Ctrl+U Очистить  Ctrl+S Применить  F5 Сохранить набор  Esc Отмена",
                     "↑↓ Field  Enter Choices  ←→ Choice  F2 Files  Ctrl+U Clear  Ctrl+S Apply  F5 Save preset  Esc Cancel",
@@ -2889,12 +2954,6 @@ fn download_mode_label(mode: &str, cfg: &Value) -> String {
             "Create preset"
         }
         .into(),
-        "" => if russian {
-            "Выберите вариант (Enter)"
-        } else {
-            "Choose an option (Enter)"
-        }
-        .into(),
         _ => cfg["download_presets"]
             .as_array()
             .and_then(|presets| presets.iter().find(|preset| string(preset, "id") == mode))
@@ -2942,14 +3001,7 @@ fn download_field_value(key: &str, value: &str, boolean: bool, cfg: &Value) -> S
     if russian { label.0 } else { label.1 }.into()
 }
 
-fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
-    if action == "download-wizard" && key == "download_mode" {
-        let mut values = vec!["manual".into(), "create".into()];
-        if let Some(presets) = cfg["download_presets"].as_array() {
-            values.extend(presets.iter().map(|preset| string(preset, "id")));
-        }
-        return values;
-    }
+fn field_choices(action: &str, key: &str) -> Vec<String> {
     if action == "download-wizard" && key == "vcodec" {
         return ["auto", "h264", "vp9", "av1"]
             .into_iter()
@@ -3022,7 +3074,6 @@ fn field_choices(action: &str, key: &str, cfg: &Value) -> Vec<String> {
         "stream_type" => vec!["audio", "video", "subtitle"],
         _ => vec![],
     };
-    let _ = cfg;
     values.into_iter().map(str::to_string).collect()
 }
 
@@ -3225,9 +3276,32 @@ mod tests {
         app.open("download").unwrap();
         assert_eq!(app.form.as_ref().unwrap().fields.len(), 1);
         app.form.as_mut().unwrap().fields[0].value = " https://example.com/video ".into();
-        next_download(&mut app);
-        app.form.as_mut().unwrap().fields[0].value = "saved".into();
-        next_download(&mut app);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(app.form.is_none());
+        assert!(app.choice.is_none());
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        for label in ["Without preset", "Create preset", "VK", "Enter Next"] {
+            assert!(rendered.contains(label), "{label}");
+        }
+        for key in [
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Enter,
+        ] {
+            app.key(KeyEvent::new(key, KeyModifiers::NONE)).unwrap();
+        }
+        assert_eq!(app.download_wizard.as_ref().unwrap().step, 2);
         let fields = &mut app.form.as_mut().unwrap().fields;
         assert!(
             fields
@@ -3285,14 +3359,14 @@ mod tests {
         );
         assert!(app.form.is_some());
         app.form.as_mut().unwrap().fields[0].value = "https://example.com/audio".into();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         next_download(&mut app);
-        assert!(
-            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
-                .is_err()
-        );
         assert_eq!(app.download_wizard.as_ref().unwrap().step, 1);
-        app.form.as_mut().unwrap().fields[0].value = "create".into();
-        next_download(&mut app);
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         assert!(
             app.download_wizard.as_ref().unwrap().values["audio_only"]
                 .as_bool()
@@ -3342,12 +3416,13 @@ mod tests {
         app.cfg["preset_defaults"]["quality"] = json!("240");
         app.open("playlist").unwrap();
         app.form.as_mut().unwrap().fields[0].value = "https://example.com/playlist".into();
-        next_download(&mut app);
-        app.form.as_mut().unwrap().fields[0].value = "manual".into();
-        next_download(&mut app);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         assert_eq!(app.download_wizard.as_ref().unwrap().values["quality"], "");
         assert_eq!(
-            field_choices("download-wizard", "vcodec", &app.cfg),
+            field_choices("download-wizard", "vcodec"),
             ["auto", "h264", "vp9", "av1"]
         );
     }
@@ -3503,9 +3578,10 @@ mod tests {
         let mut app = app();
         app.open("download").unwrap();
         app.form.as_mut().unwrap().fields[0].value = "https://example.com/video".into();
-        next_download(&mut app);
-        app.form.as_mut().unwrap().fields[0].value = "manual".into();
-        next_download(&mut app);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
 
         let form = app.form.as_ref().unwrap();
         assert_eq!(form.fields[form.selected].key, "output_dir");
