@@ -132,7 +132,11 @@ pub fn value(config: &Value, key: &str) -> String {
         "logo_image_path" => {
             let path = string(config, key);
             if path.is_empty() {
-                "(none)".into()
+                if string(config, "language").starts_with("ru") {
+                    "Впишите…".into()
+                } else {
+                    "Type here…".into()
+                }
             } else {
                 config::user_path(&path)
                     .file_name()

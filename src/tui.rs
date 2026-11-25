@@ -236,6 +236,64 @@ struct Field {
     kind: String,
     value: String,
 }
+impl Field {
+    fn takes_text(&self, action: &str) -> bool {
+        self.kind != "bool"
+            && (matches!(
+                self.key.as_str(),
+                "http_chunk_size" | "concurrent_fragments" | "bg_queue_max"
+            ) || field_choices(action, &self.key).is_empty())
+    }
+
+    fn secret(&self) -> bool {
+        self.key.contains("password") || self.key == "proxy_url"
+    }
+
+    fn toggle(&mut self) {
+        self.value = (self.value != "true").to_string();
+    }
+}
+
+#[derive(Clone)]
+struct TextInput {
+    characters: Vec<char>,
+    cursor: usize,
+}
+
+impl TextInput {
+    fn new(value: &str) -> Self {
+        let characters: Vec<_> = value.chars().collect();
+        let cursor = characters.len();
+        Self { characters, cursor }
+    }
+
+    fn key(&mut self, key: KeyEvent) {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => self.cursor = (self.cursor + 1).min(self.characters.len()),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = self.characters.len(),
+            KeyCode::Backspace if self.cursor > 0 => {
+                self.cursor -= 1;
+                self.characters.remove(self.cursor);
+            }
+            KeyCode::Delete if self.cursor < self.characters.len() => {
+                self.characters.remove(self.cursor);
+            }
+            KeyCode::Char('u') if control => {
+                self.characters.clear();
+                self.cursor = 0;
+            }
+            KeyCode::Char(character) if !control && !key.modifiers.contains(KeyModifiers::ALT) => {
+                self.characters.insert(self.cursor, character);
+                self.cursor += 1;
+            }
+            _ => {}
+        }
+    }
+}
+
 struct Choice {
     values: Vec<String>,
     selected: usize,
@@ -267,6 +325,7 @@ struct Form {
     fields: Vec<Field>,
     selected: usize,
     section: Option<usize>,
+    input: Option<TextInput>,
 }
 impl Form {
     fn visible_fields(&self) -> Vec<usize> {
@@ -546,9 +605,13 @@ impl App {
         self.form(&settings::label(&self.cfg, key), "setting", fields);
         if let Some(form) = &self.form {
             let field = &form.fields[0];
-            let choices = field_choices("setting", &field.key);
-            if !choices.is_empty() {
-                self.choice = Some(Choice::new(choices, &field.value));
+            if field.takes_text(&form.action) {
+                self.form.as_mut().unwrap().input = Some(TextInput::new(&field.value));
+            } else {
+                let choices = field_choices(&form.action, &field.key);
+                if !choices.is_empty() {
+                    self.choice = Some(Choice::new(choices, &field.value));
+                }
             }
         }
         Ok(())
@@ -558,6 +621,13 @@ impl App {
     }
     fn tr<'a>(&self, ru: &'a str, en: &'a str) -> &'a str {
         if self.ru() { ru } else { en }
+    }
+    fn field_label(&self, action: &str, key: &str) -> String {
+        if action == "setting" {
+            settings::label(&self.cfg, key)
+        } else {
+            setting_label(key, self.ru()).into()
+        }
     }
     fn message(&mut self, title: &str, text: String) {
         self.title = title.into();
@@ -585,6 +655,7 @@ impl App {
             fields,
             selected: 0,
             section: None,
+            input: None,
         });
     }
     fn open(&mut self, command: &str) -> Result<()> {
@@ -768,6 +839,23 @@ impl App {
         let fields = match step {
             0 => vec![Self::field("url", "string", values["url"].clone())],
             2 => {
+                let defaults = config::download_fields();
+                let download_field = |key: &str, value: &Value| {
+                    if let Some(default) = defaults[key].as_bool() {
+                        let enabled = value
+                            .as_bool()
+                            .or_else(|| {
+                                value
+                                    .as_str()
+                                    .and_then(|text| text.trim().parse::<bool>().ok())
+                            })
+                            .unwrap_or(default);
+                        Self::field(key, "bool", json!(enabled))
+                    } else {
+                        let kind = if value.is_boolean() { "bool" } else { "string" };
+                        Self::field(key, kind, value.clone())
+                    }
+                };
                 let mut fields = Vec::new();
                 if mode == "create" {
                     fields.push(Self::field(
@@ -784,12 +872,7 @@ impl App {
                     "audio_format",
                     "http_chunk_size",
                 ] {
-                    let value = values[key].clone();
-                    fields.push(Self::field(
-                        key,
-                        if value.is_boolean() { "bool" } else { "string" },
-                        value,
-                    ));
+                    fields.push(download_field(key, &values[key]));
                 }
                 for (key, value) in values.as_object().unwrap() {
                     if fields.iter().any(|field| field.key == *key)
@@ -797,11 +880,7 @@ impl App {
                     {
                         continue;
                     }
-                    fields.push(Self::field(
-                        key,
-                        if value.is_boolean() { "bool" } else { "string" },
-                        value.clone(),
-                    ));
+                    fields.push(download_field(key, value));
                 }
                 fields
             }
@@ -971,7 +1050,10 @@ impl App {
     fn submit(&mut self, form: Form) -> Result<()> {
         let mut values = json!({});
         for field in &form.fields {
-            if field.value.is_empty() && form.action != "download-wizard" {
+            if field.value.is_empty()
+                && form.action != "download-wizard"
+                && !(form.action == "setting" && self.cfg[&field.key].is_string())
+            {
                 continue;
             }
             let value = match field.kind.as_str() {
@@ -983,8 +1065,13 @@ impl App {
                         json!(field.value.lines().map(str::to_string).collect::<Vec<_>>())
                     }
                 }
-                _ => serde_json::from_str(&field.value)
-                    .with_context(|| format!("Invalid {}", field.key))?,
+                _ => serde_json::from_str(&field.value).with_context(|| {
+                    let label = self.field_label(&form.action, &field.key);
+                    format!(
+                        "{} {label}",
+                        self.tr("Некорректное значение в поле", "Invalid value in field")
+                    )
+                })?,
             };
             values[&field.key] = value;
         }
@@ -1427,6 +1514,34 @@ impl App {
             return Ok(());
         }
         if let Some(mut form) = self.form.take() {
+            if let Some(mut input) = form.input.take() {
+                match key.code {
+                    KeyCode::Enter => {
+                        form.fields[form.selected].value = input.characters.iter().collect();
+                        let wizard_url = form.action == "download-wizard"
+                            && self
+                                .download_wizard
+                                .as_ref()
+                                .is_some_and(|wizard| wizard.step == 0);
+                        if wizard_url || (form.action == "setting" && form.fields.len() == 1) {
+                            let mut backup = form.clone();
+                            backup.input = Some(input);
+                            if let Err(error) = self.submit(form) {
+                                self.form = Some(backup);
+                                return Err(error);
+                            }
+                            return Ok(());
+                        }
+                    }
+                    KeyCode::Esc => {}
+                    _ => {
+                        input.key(key);
+                        form.input = Some(input);
+                    }
+                }
+                self.form = Some(form);
+                return Ok(());
+            }
             if form.action == "download-wizard" {
                 let step = self.download_wizard.as_ref().unwrap().step;
                 if key.code == KeyCode::Esc {
@@ -1442,7 +1557,7 @@ impl App {
                     return Ok(());
                 }
                 let advance = (control && matches!(key.code, KeyCode::Char('s') | KeyCode::Enter))
-                    || (key.code == KeyCode::Enter && (step == 0 || step == 3));
+                    || (key.code == KeyCode::Enter && step == 3);
                 if advance {
                     let backup = form.clone();
                     if let Err(error) = self.submit(form) {
@@ -1509,7 +1624,7 @@ impl App {
                     self.screen = "presets".into();
                     return Ok(());
                 }
-                KeyCode::F(2) => {
+                KeyCode::F(2) if form.fields[form.selected].takes_text(&form.action) => {
                     let current = config::user_path(&form.fields[form.selected].value);
                     let directory = if current.is_dir() {
                         current
@@ -1549,37 +1664,20 @@ impl App {
                     return Ok(());
                 }
                 KeyCode::Enter => {
-                    let field = &form.fields[form.selected];
-                    let mut values = field_choices(&form.action, &field.key);
+                    let field = &mut form.fields[form.selected];
                     if field.kind == "bool" {
-                        values = vec!["false".into(), "true".into()];
-                    }
-                    if values.is_empty() {
-                        if form.action == "setting" && form.selected == next {
-                            self.submit(form)?;
-                            return Ok(());
-                        }
-                        form.selected = next;
+                        field.toggle();
+                    } else if field.takes_text(&form.action) {
+                        form.input = Some(TextInput::new(&field.value));
                     } else {
+                        let values = field_choices(&form.action, &field.key);
                         self.choice = Some(Choice::new(values, &field.value));
                     }
                 }
                 KeyCode::Tab | KeyCode::Down => form.selected = next,
                 KeyCode::BackTab | KeyCode::Up => form.selected = previous,
-                KeyCode::Char('u') if control => form.fields[form.selected].value.clear(),
-                KeyCode::Backspace => {
-                    form.fields[form.selected].value.pop();
-                }
                 KeyCode::Char(' ') if form.fields[form.selected].kind == "bool" => {
-                    let field = &mut form.fields[form.selected];
-                    field.value = if field.value == "true" {
-                        "false".into()
-                    } else {
-                        "true".into()
-                    };
-                }
-                KeyCode::Char(character) if !control => {
-                    form.fields[form.selected].value.push(character)
+                    form.fields[form.selected].toggle();
                 }
                 _ => {}
             }
@@ -2537,15 +2635,14 @@ impl App {
             let first = position.saturating_sub(visible.saturating_sub(1));
             let labels: Vec<_> = indices
                 .iter()
-                .map(|&index| {
-                    let key = &form.fields[index].key;
-                    if form.action == "setting" {
-                        settings::label(&self.cfg, key)
-                    } else {
-                        setting_label(key, self.ru()).into()
-                    }
-                })
+                .map(|&index| self.field_label(&form.action, &form.fields[index].key))
                 .collect();
+            let review = form.action == "download-wizard"
+                && self
+                    .download_wizard
+                    .as_ref()
+                    .is_some_and(|wizard| wizard.step == 3);
+            let placeholder = self.tr("Впишите…", "Type here…");
             let label_width = labels
                 .iter()
                 .map(|label| label.chars().count())
@@ -2559,14 +2656,18 @@ impl App {
                 .take(visible)
                 .map(|(&index, label)| {
                     let field = &form.fields[index];
-                    let value = if form.action == "download-wizard" {
+                    let empty_input =
+                        !review && field.value.is_empty() && field.takes_text(&form.action);
+                    let value = if empty_input {
+                        placeholder.into()
+                    } else if form.action == "download-wizard" {
                         download_field_value(
                             &field.key,
                             &field.value,
                             field.kind == "bool",
                             &self.cfg,
                         )
-                    } else if field.key.contains("password") || field.key == "proxy_url" {
+                    } else if field.secret() {
                         "•".repeat(field.value.chars().count())
                     } else {
                         field.value.clone()
@@ -2579,6 +2680,8 @@ impl App {
                             value,
                             if index == form.selected {
                                 highlight
+                            } else if empty_input {
+                                base_style.fg(colors.muted)
                             } else {
                                 base_style
                             },
@@ -2594,22 +2697,65 @@ impl App {
                 );
             }
             frame.render_widget(Paragraph::new(lines).block(form_block), content);
-            frame.render_widget(
-                Paragraph::new(if form.section.is_some() {
-                    if self.download_wizard.as_ref().is_some_and(|wizard| wizard.step == 3) {
-                        self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля\nEnter Запустить  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields\nEnter Start  Esc Back")
-                    } else {
-                        self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля  Enter Выбор  Space Вкл./выкл.\nF2 Файлы  Ctrl+U Очистить  Ctrl+S Далее  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields  Enter Choices  Space Toggle\nF2 Files  Ctrl+U Clear  Ctrl+S Next  Esc Back")
-                    }
-                } else if form.action == "download-wizard" {
-                    self.tr("Enter Далее  Ctrl+U Очистить  Esc Назад", "Enter Next  Ctrl+U Clear  Esc Back")
-                } else { self.tr(
-                    "↑↓ Поле  Enter Список  ←→ Вариант  F2 Файлы  Ctrl+U Очистить  Ctrl+S Применить  F5 Сохранить набор  Esc Отмена",
-                    "↑↓ Field  Enter Choices  ←→ Choice  F2 Files  Ctrl+U Clear  Ctrl+S Apply  F5 Save preset  Esc Cancel",
-                ) })
-                .style(style),
-                layout[2],
-            );
+            let form_help = if review {
+                self.tr(
+                    "Tab / Shift+Tab Вкладки  ↑↓ Поля\nEnter Запустить  Esc Назад",
+                    "Tab / Shift+Tab Tabs  ↑↓ Fields\nEnter Start  Esc Back",
+                )
+            } else if form.section.is_some() {
+                self.tr("Tab / Shift+Tab Вкладки  ↑↓ Поля  Enter Изменить / переключить\nF2 Файлы  Ctrl+S Далее  Esc Назад", "Tab / Shift+Tab Tabs  ↑↓ Fields  Enter Edit / toggle\nF2 Files  Ctrl+S Next  Esc Back")
+            } else if form.action == "download-wizard" {
+                self.tr(
+                    "Enter Ввести ссылку  Esc Назад",
+                    "Enter Edit link  Esc Back",
+                )
+            } else {
+                self.tr("↑↓ Поле  Enter Изменить / переключить  ←→ Вариант\nF2 Файлы  Ctrl+S Применить  Esc Отмена", "↑↓ Field  Enter Edit / toggle  ←→ Choice\nF2 Files  Ctrl+S Apply  Esc Cancel")
+            };
+            frame.render_widget(Clear, layout[2]);
+            frame.render_widget(Paragraph::new(form_help).style(style), layout[2]);
+            if let Some(input) = &form.input {
+                let field = &form.fields[form.selected];
+                let mut popup = centered(area, 88, 75);
+                popup.height = 3;
+                popup.y = body.y + body.height.saturating_sub(3) / 2;
+                let block = Block::bordered().title(self.field_label(&form.action, &field.key));
+                let inner = block.inner(popup);
+                let (value, cursor_column) = if field.secret() {
+                    ("•".repeat(input.characters.len()), input.cursor)
+                } else {
+                    let value: String = input.characters.iter().collect();
+                    let prefix: String = input.characters[..input.cursor].iter().collect();
+                    (value, Line::raw(prefix).width())
+                };
+                let scroll =
+                    cursor_column.saturating_sub(usize::from(inner.width.saturating_sub(1)));
+                let line = if value.is_empty() {
+                    Span::styled(placeholder, base_style.fg(colors.muted))
+                } else {
+                    Span::raw(value)
+                };
+                frame.render_widget(Clear, popup);
+                frame.render_widget(
+                    Paragraph::new(line)
+                        .block(block)
+                        .style(base_style)
+                        .scroll((0, scroll.min(u16::MAX as usize) as u16)),
+                    popup,
+                );
+                if self.error.is_none() && inner.width > 0 {
+                    frame.set_cursor_position((inner.x + (cursor_column - scroll) as u16, inner.y));
+                }
+                frame.render_widget(Clear, layout[2]);
+                frame.render_widget(
+                    Paragraph::new(self.tr(
+                        "Enter Подтвердить  Esc Отмена  Ctrl+U Очистить",
+                        "Enter Confirm  Esc Cancel  Ctrl+U Clear",
+                    ))
+                    .style(style),
+                    layout[2],
+                );
+            }
         }
         if let Some(choice) = &self.choice {
             let mut popup = centered(area, 65, 70);
@@ -3272,12 +3418,11 @@ mod tests {
     #[test]
     fn download_wizard_selects_presets_and_keeps_edits_when_going_back() {
         let mut app = app();
-        app.cfg["download_presets"] = json!([{"id":"saved", "name":"VK", "fields":{"quality":"1080", "http_chunk_size":"10M", "embed_thumbnail":false}}]);
+        app.cfg["download_presets"] = json!([{"id":"saved", "name":"VK", "fields":{"quality":"1080", "http_chunk_size":"10M", "embed_thumbnail":false, "auto_subs":"falses"}}]);
         app.open("download").unwrap();
         assert_eq!(app.form.as_ref().unwrap().fields.len(), 1);
         app.form.as_mut().unwrap().fields[0].value = " https://example.com/video ".into();
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .unwrap();
+        next_download(&mut app);
         assert!(app.form.is_none());
         assert!(app.choice.is_none());
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
@@ -3302,6 +3447,24 @@ mod tests {
             app.key(KeyEvent::new(key, KeyModifiers::NONE)).unwrap();
         }
         assert_eq!(app.download_wizard.as_ref().unwrap().step, 2);
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(
+            app.form.as_ref().unwrap().fields[app.form.as_ref().unwrap().selected].key,
+            "auto_subs"
+        );
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE))
+            .unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(app.choice.is_none());
+        assert!(app.picker.is_none());
         let fields = &mut app.form.as_mut().unwrap().fields;
         assert!(
             fields
@@ -3315,6 +3478,10 @@ mod tests {
             .value = "720".into();
         next_download(&mut app);
         assert_eq!(app.download_wizard.as_ref().unwrap().step, 3);
+        assert_eq!(
+            app.download_wizard.as_ref().unwrap().values["auto_subs"],
+            true
+        );
         assert_eq!(
             app.download_wizard.as_ref().unwrap().values["embed_thumbnail"],
             false
@@ -3353,12 +3520,17 @@ mod tests {
     fn download_wizard_validates_url_new_preset_and_chunk_size_before_review() {
         let mut app = app();
         app.open("audio-download").unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         assert!(
             app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
                 .is_err()
         );
-        assert!(app.form.is_some());
-        app.form.as_mut().unwrap().fields[0].value = "https://example.com/audio".into();
+        assert!(app.form.as_ref().unwrap().input.is_some());
+        for character in "https://example.com/audio".chars() {
+            app.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
+                .unwrap();
+        }
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
         next_download(&mut app);
@@ -3416,8 +3588,7 @@ mod tests {
         app.cfg["preset_defaults"]["quality"] = json!("240");
         app.open("playlist").unwrap();
         app.form.as_mut().unwrap().fields[0].value = "https://example.com/playlist".into();
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .unwrap();
+        next_download(&mut app);
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
         assert_eq!(app.download_wizard.as_ref().unwrap().values["quality"], "");
@@ -3442,8 +3613,6 @@ mod tests {
             "transcode_mode",
             "logo_mode",
             "progress_style",
-            "bg_queue_max",
-            "concurrent_fragments",
         ] {
             let saved = string(&app.cfg, key);
             app.edit_setting(key).unwrap();
@@ -3578,8 +3747,7 @@ mod tests {
         let mut app = app();
         app.open("download").unwrap();
         app.form.as_mut().unwrap().fields[0].value = "https://example.com/video".into();
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .unwrap();
+        next_download(&mut app);
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
 
@@ -3592,10 +3760,14 @@ mod tests {
             .unwrap();
         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
             .unwrap();
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         for character in "720".chars() {
             app.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
                 .unwrap();
         }
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
             .unwrap();
         app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))

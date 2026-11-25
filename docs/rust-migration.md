@@ -81,9 +81,10 @@ as well. Windows uses `taskkill /T` for the child tree.
   Up/down selects a field, and Ctrl+S moves to review with changes from all
   sections.
 - Ctrl+P or F12 searches actions in Russian or English.
-- In other forms, up/down or Tab selects a field. Enter opens choices at the
-  current value, left/right cycles known choices, Space toggles booleans,
-  Ctrl+U clears, F2 opens the file picker and Ctrl+S applies.
+- In other forms, up/down or Tab selects a field. Enter opens text input,
+  opens choices, or toggles an on/off field. In text input, Enter confirms,
+  Esc cancels, and Ctrl+U clears. Left/right still cycles known choices in
+  the form. F2 opens the file picker for a text field, and Ctrl+S applies.
   The Presets screen applies, renames and deletes saved download/media presets.
 - Picker: Enter opens a directory or selects a file; Alt+Enter selects the
   current directory; Backspace opens its parent.
