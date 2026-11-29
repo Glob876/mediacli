@@ -8,7 +8,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { ActiveReport } from './types';
 
 contextBridge.exposeInMainWorld('mediacliShell', {
-  version: '0.2.0',
+  version: '1.2.0',
 });
 
 contextBridge.exposeInMainWorld('mediacliGuard', {
