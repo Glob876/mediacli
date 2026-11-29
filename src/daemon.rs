@@ -220,6 +220,10 @@ async fn handle_inner(
     } else {
         serde_json::from_slice(&body).context("invalid JSON body")?
     };
+    if method == Method::POST && path == "/api/tools/yt-dlp" {
+        let executable = crate::tools::ensure_ytdlp(config::boolean(&value, "update")).await?;
+        return Ok(axum::Json(json!({"path":executable})).into_response());
+    }
     let result =
         tokio::task::spawn_blocking(move || dispatch(&server, &method, &path, &parameters, value))
             .await??;
@@ -293,13 +297,14 @@ fn dispatch(
             } else {
                 value["fields"].clone()
             };
+            let thumbnail = string(&value, "thumbnail");
             let plan = download::build(
                 &url,
                 &fields,
                 &cfg,
                 &string(&value, "out_dir"),
                 config::boolean(&value, "is_playlist"),
-                None,
+                (!thumbnail.is_empty()).then_some(thumbnail.as_str()),
             )?;
             if path == "/api/downloads/validate" {
                 return Ok((200, json!({"ok":true})));
@@ -335,7 +340,7 @@ fn dispatch(
             delete_history(&value, config::boolean(&value, "delete_file"), &cfg)?;
             Ok((200, json!({"ok":true})))
         }
-        ("GET", "/api/library") => Ok((200, library(&cfg)?)),
+        ("GET", "/api/library") => Ok((200, library_directory(&cfg, &param("folder"))?)),
         ("GET", "/api/browse") => {
             let path = param("path");
             Ok((
@@ -356,6 +361,21 @@ fn dispatch(
                 media::text_path(&library_path(&path, &cfg)?)
             };
             Ok((200, media::probe(&input, &cfg)?))
+        }
+        ("GET", "/api/waveform") => {
+            let input = config::user_path(&param("path"));
+            ensure!(input.is_file(), "waveform input file not found");
+            let start = param("start");
+            let start = if start.is_empty() {
+                0.0
+            } else {
+                start.parse::<f64>()?
+            };
+            ensure!(start.is_finite() && start >= 0.0, "invalid waveform start");
+            Ok((
+                200,
+                json!(media::waveform(&media::text_path(&input), start, 80, &cfg)?),
+            ))
         }
         ("GET", "/api/tools/ffmpeg") | ("GET", "/api/tools/ffprobe") => {
             let name = path.rsplit('/').next().unwrap();
@@ -458,9 +478,33 @@ fn dispatch(
                 &pipeline.inputs.join(","),
             )
         }
+        ("POST", "/api/ranges") => {
+            let input = string(&value, "input");
+            let ranges: Vec<String> = serde_json::from_value(value["ranges"].clone())?;
+            let mut args = Arguments {
+                positionals: vec![input.clone()],
+                ..Default::default()
+            };
+            args.flags.insert("range".into(), ranges);
+            let output = string(&value, "output");
+            if !output.is_empty() {
+                args.flags.insert("output".into(), vec![output]);
+            }
+            if config::boolean(&value, "join") {
+                args.flags.insert("join".into(), vec!["true".into()]);
+            }
+            let plans = cli::ranges_plans(&args, &cfg)?;
+            let group = format!("ranges_{}", media::timestamp());
+            let ids = plans
+                .into_iter()
+                .map(|plan| server.queue.enqueue(plan, "Ranges", &input, &group))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((202, json!({"task_ids":ids,"group_id":group})))
+        }
         ("POST", "/api/batch") => {
             let pipeline: Pipeline = serde_json::from_value(value["pipeline"].clone())?;
             let inputs: Vec<String> = serde_json::from_value(value["inputs"].clone())?;
+            ensure!(!inputs.is_empty(), "batch inputs required");
             let (report, plans) = cli::batch_report(
                 &inputs,
                 &pipeline,
@@ -477,13 +521,14 @@ fn dispatch(
             );
             let group = format!("batch_{}", media::timestamp());
             let mut ids = Vec::new();
-            for (index, plan) in plans.into_iter().enumerate() {
-                ids.push(server.queue.enqueue(
-                    plan,
-                    "Batch",
-                    inputs.get(index).map(String::as_str).unwrap_or(""),
-                    &group,
-                )?);
+            let valid_inputs = report["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| item["valid"] == true)
+                .filter_map(|item| item["input"].as_str());
+            for (source, plan) in valid_inputs.zip(plans) {
+                ids.push(server.queue.enqueue(plan, "Batch", source, &group)?);
             }
             Ok((
                 202,
@@ -534,6 +579,9 @@ fn dispatch(
                     .as_array()
                     .and_then(|a| a.get(index))
                     .context("history entry not found")?;
+                if let Some(expected) = value.get("entry") {
+                    ensure!(expected == entry, "history changed; refresh and try again");
+                }
                 let commands = serde_json::from_value(entry["commands"].clone())?;
                 let id = server.queue.replay(
                     Plan {
@@ -683,12 +731,21 @@ pub fn browse(directory: PathBuf) -> Result<Value> {
     )
 }
 pub fn library(cfg: &Value) -> Result<Value> {
-    let directory = config::user_path(&string(cfg, "download_dir"));
-    if !directory.exists() {
-        return Ok(json!({"dir":directory,"files":[]}));
+    library_directory(cfg, "")
+}
+fn library_directory(cfg: &Value, folder: &str) -> Result<Value> {
+    let root = config::user_path(&string(cfg, "download_dir"));
+    if !root.exists() && folder.is_empty() {
+        return Ok(json!({"dir":root,"dirs":[],"files":[]}));
     }
+    let root = std::fs::canonicalize(root)?;
+    let directory = std::fs::canonicalize(root.join(folder))?;
+    ensure!(
+        directory.starts_with(&root),
+        "folder is outside download directory"
+    );
     let result = browse(directory.clone())?;
-    Ok(json!({"dir":directory,"files":result["files"]}))
+    Ok(json!({"dir":directory,"dirs":result["dirs"],"files":result["files"]}))
 }
 async fn file_response(path: PathBuf, headers: &HeaderMap, head: bool) -> Result<Response> {
     let mut file = tokio::fs::File::open(&path).await?;

@@ -177,12 +177,32 @@ fn media_http_ranges_and_symlink_boundaries() {
     let daemon = Daemon::start();
     let library = daemon.directory.path().join("downloads");
     std::fs::create_dir(&library).unwrap();
+    let playlist = library.join("playlist");
+    std::fs::create_dir(&playlist).unwrap();
+    std::fs::write(playlist.join("video.mp4"), b"playlist media").unwrap();
+    std::os::unix::fs::symlink(daemon.directory.path(), library.join("outside")).unwrap();
     let media = library.join("test.mp4");
     std::fs::write(&media, b"0123456789").unwrap();
     let outside = daemon.directory.path().join("private.mp4");
     std::fs::write(&outside, b"private").unwrap();
     std::os::unix::fs::symlink(&outside, library.join("escape.mp4")).unwrap();
     daemon.request("PUT", "/api/config", json!({"download_dir":library}));
+    let root = daemon.request("GET", "/api/library", json!({}));
+    assert!(
+        root["dirs"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("playlist"))
+    );
+    let nested = daemon.request("GET", "/api/library?folder=playlist", json!({}));
+    assert_eq!(nested["files"][0]["name"], "video.mp4");
+    let escaped = daemon
+        .client
+        .get(format!("{}/api/library?folder=outside", daemon.base))
+        .bearer_auth("test-token")
+        .send()
+        .unwrap();
+    assert_eq!(escaped.status(), 400);
     let response = daemon
         .client
         .get(format!(
@@ -311,6 +331,12 @@ fn download_validation_blocks_invalid_jobs_and_presets() {
     let valid = daemon.request("POST", "/api/downloads/validate",
         json!({"url":"https://example.com/audio","fields":{"audio_only":true,"audio_format":"ogg","embed_thumbnail":false}}));
     assert_eq!(valid["ok"], true);
+    let thumbnail = daemon.request(
+        "POST",
+        "/api/downloads/validate",
+        json!({"url":"https://example.com/video","thumbnail":"webp","is_playlist":true}),
+    );
+    assert_eq!(thumbnail["ok"], true);
     assert_eq!(
         daemon.request("GET", "/api/tasks", json!({}))["tasks"],
         json!([])
@@ -319,4 +345,37 @@ fn download_validation_blocks_invalid_jobs_and_presets() {
         daemon.request("GET", "/api/presets", json!({}))["download_presets"],
         json!([])
     );
+}
+
+#[test]
+fn desktop_batch_keeps_the_source_of_each_valid_file() {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return;
+    }
+    let daemon = Daemon::start();
+    let input = daemon.directory.path().join("input.wav");
+    let invalid = daemon.directory.path().join("missing.wav");
+    let generated = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "sine=d=1"])
+        .arg(&input)
+        .status()
+        .unwrap();
+    assert!(generated.success());
+    let result = daemon.request(
+        "POST",
+        "/api/batch",
+        json!({
+            "inputs": [invalid, input],
+            "skip_invalid": true,
+            "pipeline": {
+                "operations": [{"type": "transcode", "config": {"container": "wav", "acodec": "pcm_s16le"}}]
+            }
+        }),
+    );
+    assert_eq!(result["count"], 1);
+    assert_eq!(result["report"]["invalid_count"], 1);
+    let id = result["task_ids"][0].as_u64().unwrap();
+    let task = daemon.wait(id);
+    assert_eq!(task["status"], "done");
+    assert_eq!(task["source"], json!(input));
 }
