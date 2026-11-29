@@ -277,7 +277,7 @@ fn dispatch(
             )?;
             Ok((202, json!({"task_id":id})))
         }
-        ("POST", "/api/downloads") => {
+        ("POST", "/api/downloads" | "/api/downloads/validate") => {
             let mut cfg = cfg;
             let mode = string(&value, "transcode_mode");
             if !mode.is_empty() {
@@ -301,6 +301,9 @@ fn dispatch(
                 config::boolean(&value, "is_playlist"),
                 None,
             )?;
+            if path == "/api/downloads/validate" {
+                return Ok((200, json!({"ok":true})));
+            }
             let id = server.queue.enqueue(plan, "Download", &url, "")?;
             Ok((202, json!({"task_id":id})))
         }

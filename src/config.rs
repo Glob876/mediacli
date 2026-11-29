@@ -1,5 +1,5 @@
 use crate::storage;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -128,9 +128,58 @@ pub fn validate(value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn validate_download_changes(value: &Value, saved: &Value) -> Result<()> {
+    for (mode, field, selected, message) in [
+        ("cookies_mode", "cookies_file", "file", "Choose a cookies file"),
+        ("proxy_mode", "proxy_url", "custom", "Enter the proxy URL"),
+    ] {
+        if (value[mode] != saved[mode] || value[field] != saved[field])
+            && value[mode] == selected
+        {
+            ensure!(!string(value, field).trim().is_empty(), "{message}");
+        }
+    }
+    if value["video_preset"] != saved["video_preset"] {
+        let preset = string(value, "video_preset");
+        ensure!(
+            preset == "custom"
+                || video_presets()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == preset),
+            "unknown video preset: {preset}"
+        );
+    }
+    if value["preset_defaults"] != saved["preset_defaults"] {
+        crate::download::checked_options(&value["preset_defaults"], value, false)?;
+    }
+    let presets = value["download_presets"]
+        .as_array()
+        .context("expected download presets")?;
+    for preset in presets {
+        let unchanged = saved["download_presets"]
+            .as_array()
+            .is_some_and(|previous| {
+                previous.iter().any(|item| {
+                    item["id"] == preset["id"] && item["fields"] == preset["fields"]
+                })
+            });
+        if !unchanged {
+            let name = string(preset, "name");
+            ensure!(!name.trim().is_empty(), "download preset name is required");
+            crate::download::checked_options(&preset["fields"], value, false)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn save(value: &Value) -> Result<()> {
     validate(value)?;
     let path = directory().join("config.json");
+    let mut previous = defaults();
+    merge(&mut previous, &storage::read_json(&path, json!({}))?)?;
+    validate_download_changes(value, &previous)?;
     if path.exists()
         && !std::fs::read_dir(directory())?
             .filter_map(|e| e.ok())
@@ -152,6 +201,14 @@ pub fn metadata() -> Value {
 }
 pub fn download_fields() -> Value {
     serde_json::from_str(include_str!("../resources/download_fields.json")).unwrap()
+}
+pub fn download_fields_for(cfg: &Value) -> Value {
+    let mut fields = download_fields();
+    for key in ["audio_format", "sub_langs", "no_mtime", "windows_filenames", "use_archive"] {
+        fields[key] = cfg[key].clone();
+    }
+    fields["concurrent_fragments"] = json!(string(cfg, "concurrent_fragments"));
+    fields
 }
 pub fn video_presets() -> Value {
     serde_json::from_str::<Value>(include_str!("../resources/presets.json")).unwrap()["video_presets"].clone()

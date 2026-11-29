@@ -16,7 +16,7 @@
         "--recode-video",
         "mp4",
         "--postprocessor-args",
-        "ffmpeg:-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k"
+        "VideoConvertor+ffmpeg_o:-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac -b:a 192k"
       ],
       "desc_en": "Universal MP4 container re-encoded with H.264 (CRF 18) and AAC audio.",
       "desc_ru": "Перекодирует в универсальный MP4 (H.264 с высоким качеством CRF 18 и AAC 192k).",
@@ -29,7 +29,7 @@
         "--recode-video",
         "mkv",
         "--postprocessor-args",
-        "ffmpeg:-c:v libsvtav1 -crf 24 -preset 5 -c:a copy"
+        "VideoConvertor+ffmpeg_o:-c:v libsvtav1 -crf 24 -preset 5 -c:a copy"
       ],
       "desc_en": "Next-generation AV1 video codec in Matroska MKV container. Ultra high efficiency.",
       "desc_ru": "Видеокодек нового поколения AV1 в контейнере MKV. Высочайшая эффективность сжатия.",
@@ -42,7 +42,7 @@
         "--recode-video",
         "mp4",
         "--postprocessor-args",
-        "ffmpeg:-c:v libx265 -crf 22 -preset medium -c:a aac -b:a 192k"
+        "VideoConvertor+ffmpeg_o:-c:v libx265 -crf 22 -preset medium -c:a aac -b:a 192k"
       ],
       "desc_en": "H.265/HEVC video codec for smaller file sizes with high quality.",
       "desc_ru": "Видеокодек H.265/HEVC (CRF 22) для компактного размера при высоком качестве.",
@@ -55,7 +55,7 @@
         "--recode-video",
         "mov",
         "--postprocessor-args",
-        "ffmpeg:-c:v dnxhd -profile:v dnxhr_hq -c:a pcm_s16le"
+        "VideoConvertor+ffmpeg_o:-c:v dnxhd -profile:v dnxhr_hq -c:a pcm_s16le"
       ],
       "desc_en": "Converts video to Avid DNxHR HQ with PCM 16-bit audio.",
       "desc_ru": "Конвертирует в Avid DNxHR HQ с PCM 16-бит аудио для монтажа без задержек.",
@@ -68,7 +68,7 @@
         "--recode-video",
         "mov",
         "--postprocessor-args",
-        "ffmpeg:-c:v prores_ks -profile:v 3 -c:a pcm_s16le"
+        "VideoConvertor+ffmpeg_o:-c:v prores_ks -profile:v 3 -c:a pcm_s16le"
       ],
       "desc_en": "Apple ProRes HQ video codec with uncompressed PCM audio in MOV container.",
       "desc_ru": "Видеокодек Apple ProRes HQ с несжатым PCM аудио в MOV контейнере.",
@@ -81,7 +81,7 @@
         "--recode-video",
         "mov",
         "--postprocessor-args",
-        "ffmpeg:-c:v libx264 -crf 18 -pix_fmt yuv420p -c:a pcm_s16le"
+        "VideoConvertor+ffmpeg_o:-c:v libx264 -crf 18 -pix_fmt yuv420p -c:a pcm_s16le"
       ],
       "desc_en": "H.264 video with PCM audio in MOV container.",
       "desc_ru": "Видео H.264 с PCM аудио в MOV контейнере.",
@@ -94,7 +94,7 @@
         "--recode-video",
         "webm",
         "--postprocessor-args",
-        "ffmpeg:-c:v libvpx-vp9 -crf 24 -b:v 0 -c:a libopus"
+        "VideoConvertor+ffmpeg_o:-c:v libvpx-vp9 -crf 24 -b:v 0 -c:a libopus"
       ],
       "desc_en": "Open WebM media format with VP9 video and Opus audio.",
       "desc_ru": "Открытый веб-формат WebM с видео VP9 и аудио Opus.",

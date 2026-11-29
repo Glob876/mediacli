@@ -275,3 +275,48 @@ fn remote_cli_uses_daemon_settings_and_presets() {
     let value = invoke(&["presets", "show", "test"]);
     assert_eq!(value["id"], "test");
 }
+
+#[test]
+fn download_validation_blocks_invalid_jobs_and_presets() {
+    let daemon = Daemon::start();
+    let fields = json!({"audio_only":true,"audio_format":"ogg","embed_thumbnail":true});
+    let download = json!({"url":"https://example.com/audio","fields":fields});
+    for (method, path, body) in [
+        (
+            reqwest::Method::POST,
+            "/api/downloads/validate",
+            download.clone(),
+        ),
+        (reqwest::Method::POST, "/api/downloads", download),
+        (
+            reqwest::Method::PUT,
+            "/api/config",
+            json!({"download_presets":[{"id":"ogg", "name":"OGG", "fields":fields}]}),
+        ),
+    ] {
+        let response = daemon
+            .client
+            .request(method, format!("{}{path}", daemon.base))
+            .bearer_auth("test-token")
+            .json(&body)
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 400, "{path}");
+        let result: Value = response.json().unwrap();
+        assert!(
+            result["error"].as_str().unwrap().contains("OGG"),
+            "{path}: {result}"
+        );
+    }
+    let valid = daemon.request("POST", "/api/downloads/validate",
+        json!({"url":"https://example.com/audio","fields":{"audio_only":true,"audio_format":"ogg","embed_thumbnail":false}}));
+    assert_eq!(valid["ok"], true);
+    assert_eq!(
+        daemon.request("GET", "/api/tasks", json!({}))["tasks"],
+        json!([])
+    );
+    assert_eq!(
+        daemon.request("GET", "/api/presets", json!({}))["download_presets"],
+        json!([])
+    );
+}

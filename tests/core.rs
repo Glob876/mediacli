@@ -130,3 +130,86 @@ fn http_chunks_are_optional_validated_and_available_as_a_cli_flag() {
     assert_eq!(fields["http_chunk_size"], "10M");
     assert_eq!(fields["retries"], "20");
 }
+
+#[test]
+fn incompatible_download_features_are_blocked_before_start() {
+    let cfg = config::defaults();
+    let plan = |fields: serde_json::Value| {
+        download::build("https://example.com/video", &fields, &cfg, "", false, None)
+    };
+    for (fields, warning) in [
+        (
+            json!({"audio_only":true,"audio_format":"ogg","embed_thumbnail":true}),
+            "OGG",
+        ),
+        (
+            json!({"audio_only":true,"audio_format":"vorbis","embed_thumbnail":true}),
+            "OGG",
+        ),
+        (
+            json!({"audio_only":true,"audio_format":"wav","embed_thumbnail":true}),
+            "WAV",
+        ),
+        (
+            json!({"video_preset":"webm_vp9","embed_thumbnail":true}),
+            "WEBM",
+        ),
+        (
+            json!({"video_preset":"audio_mp3","subs_enabled":true,"embed_subs":true}),
+            "cannot embed subtitles",
+        ),
+        (json!({"auto_subs":true}), "Enable subtitle downloads"),
+        (
+            json!({"audio_only":true,"audio_format":"ogg","embed_thumbnail":false,"embed_chapters":true}),
+            "does not preserve chapters",
+        ),
+        (
+            json!({"sponsorblock":"mark","embed_chapters":false}),
+            "SponsorBlock",
+        ),
+    ] {
+        assert!(
+            plan(fields).unwrap_err().to_string().contains(warning),
+            "{warning}"
+        );
+    }
+
+    let ogg = plan(
+        json!({"audio_only":true,"audio_format":"ogg","embed_thumbnail":false,"write_extra":true}),
+    )
+    .unwrap();
+    let args = &ogg.commands[0];
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--audio-format", "vorbis"])
+    );
+    assert!(args.iter().any(|arg| arg == "--write-thumbnail"));
+    assert!(!args.iter().any(|arg| arg == "--embed-thumbnail"));
+    assert!(args.iter().any(|arg| arg == "--no-embed-chapters"));
+
+    let audio_preset = plan(json!({"video_preset":"audio_mp3","quality":"1080"})).unwrap();
+    assert!(
+        audio_preset.commands[0]
+            .windows(2)
+            .any(|pair| pair == ["-f", "ba/b"])
+    );
+
+    let thumbnail = download::build(
+        "https://example.com/video",
+        &json!({"video_preset":"webm_vp9","embed_thumbnail":true,"auto_subs":true,"split_chapters":true}),
+        &cfg,
+        "",
+        false,
+        Some("webp"),
+    ).unwrap();
+    assert!(
+        thumbnail.commands[0]
+            .iter()
+            .any(|arg| arg == "--skip-download")
+    );
+    assert!(
+        !thumbnail.commands[0]
+            .iter()
+            .any(|arg| arg == "--split-chapters")
+    );
+}

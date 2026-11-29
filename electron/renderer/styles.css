@@ -656,7 +656,7 @@ progress::-moz-progress-bar { background: var(--lime); }
   animation: toastIn 0.25s ease;
 }
 .toast.out { animation: toastOut 0.25s ease forwards; }
-.toast.error { border-color: var(--danger); }
+.toast.error { border-color: var(--danger); white-space: pre-line; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: #000; }

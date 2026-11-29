@@ -309,7 +309,8 @@ function applyI18n() {
   document.querySelectorAll<HTMLInputElement>('[data-i18n-ph]').forEach((n) => { n.placeholder = T(n.dataset.i18nPh); });
   document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((n) => { n.title = T(n.dataset.i18nTitle); });
   document.documentElement.lang = state.lang;
-  cselectSet('quality', qualityOptions(), cselectGet('quality'));
+  cselectSet('quality', qualityOptions(cselectGet('quality')), cselectGet('quality'));
+  cselectSet('preset-quality', qualityOptions(cselectGet('preset-quality')), cselectGet('preset-quality'));
   if (videoPresetsCache.length) {
     const vOpts = dlVideoPresetOptions();
     // dl preset - only video presets (audio separated)
@@ -323,7 +324,7 @@ function applyI18n() {
   }
   if (cselects['dl-vcodec']) cselectSet('dl-vcodec', presetVcodecOptions(), cselectGet('dl-vcodec'));
   if (cselects['dl-fps']) cselectSet('dl-fps', presetFpsOptions(), cselectGet('dl-fps'));
-  if (cselects['dl-audio-format']) cselectSet('dl-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), cselectGet('dl-audio-format'));
+  if (cselects['dl-audio-format']) cselectSet('dl-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), cselectGet('dl-audio-format'));
   if (cselects['dl-audio-quality']) cselectSet('dl-audio-quality', presetAudioQualityOptions(), cselectGet('dl-audio-quality'));
   if (convertPresetsCache.length) {
     cselectSet('conv-preset', convertPresetsCache.map((p) => ({ value: p.id, label: convPresetLabel(p) })), cselectGet('conv-preset'));
@@ -363,7 +364,8 @@ let metaCache = {
   progress_styles: ['blocks', 'classic', 'dots', 'minimal'],
   user_goals: ['editing', 'downloading', 'audio', 'transcoding'],
   thumbnail_format: ['png', 'jpg', 'webp'],
-  audio_formats: ['mp3', 'flac', 'wav', 'm4a', 'opus'],
+  audio_formats: ['mp3', 'flac', 'wav', 'm4a', 'opus', 'ogg'],
+  video_heights: ['', '144', '240', '360', '420', '480', '720', '1080', '1440', '2160', '4320'],
 };
 async function loadMeta() {
   try {
@@ -447,15 +449,14 @@ function closeAllSelects() {
 }
 document.addEventListener('click', closeAllSelects);
 
-function qualityOptions() {
-  return [
-    { value: '', label: T('qBest') },
-    { value: '2160', label: '4K Ultra HD (2160p)' },
-    { value: '1440', label: '2K Quad HD (1440p)' },
-    { value: '1080', label: 'Full HD (1080p)' },
-    { value: '720', label: 'HD (720p)' },
-    { value: '480', label: 'SD (480p)' },
-  ];
+function qualityOptions(current = '') {
+  const heights = [...metaCache.video_heights];
+  if (current && !heights.includes(current)) heights.push(current);
+  const names = { '1440': '2K (1440p)', '2160': '4K (2160p)', '4320': '8K (4320p)' };
+  return heights.map((value) => ({
+    value,
+    label: value ? names[value] || `${value}p` : T('qBest'),
+  }));
 }
 
 /* ================= Акцентный цвет ================= */
@@ -512,7 +513,9 @@ const api = {
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      const err: Error & { status?: number } = new Error(`${method} ${path}: ${res.status} ${txt}`);
+      let message = `${method} ${path}: ${res.status} ${txt}`;
+      try { message = JSON.parse(txt).error || message; } catch { /* response may be plain text */ }
+      const err: Error & { status?: number } = new Error(message);
       err.status = res.status;
       throw err;
     }
@@ -525,6 +528,7 @@ const api = {
   browse: (path) => api.req('GET', '/api/browse?path=' + encodeURIComponent(path || '')),
   tasks: () => api.req('GET', '/api/tasks'),
   download: (payload) => api.req('POST', '/api/downloads', payload),
+  validateDownload: (payload) => api.req('POST', '/api/downloads/validate', payload),
   cancel: (id) => api.req('POST', `/api/tasks/${id}/cancel`),
   history: () => api.req('GET', '/api/history'),
   historyDelete: (entry, deleteFile) => api.req('POST', '/api/history/delete', { ...entry, delete_file: deleteFile }),
@@ -626,6 +630,7 @@ const mockApi: Record<string, any> = {
     return { task_id: task.id, output: task.target };
   },
   async tasks() { return { tasks: this._tasks }; },
+  async validateDownload(_payload) { return { ok: true }; },
   async download(payload) {
     const task = {
       id: ++this._id, title: payload.url, source: payload.url,
@@ -690,7 +695,7 @@ const mockApi: Record<string, any> = {
       ],
       browsers: ['chrome', 'firefox'], logo_ascii: ['standard'], logo_protocols: ['kitty', 'iterm2'],
       progress_styles: ['blocks', 'classic'], user_goals: ['editing', 'downloading'],
-      thumbnail_format: ['png', 'jpg'], audio_formats: ['mp3', 'flac'],
+      thumbnail_format: ['png', 'jpg'], audio_formats: metaCache.audio_formats,
     };
   },
   async task(id) {
@@ -767,7 +772,7 @@ function collectDlFields() {
   const audioOnly = !!el('dl-audio-only')?.checked;
   const base: Record<string, any> = {};
   if (el('timerange').value.trim()) base.download_section = el('timerange').value.trim();
-  if (el('subs').checked) { base.subs_enabled = true; base.embed_subs = true; }
+  if (el('subs').checked) { base.subs_enabled = true; base.embed_subs = !audioOnly; }
   if (el('sponsor').checked) base.sponsorblock = 'remove';
   base.embed_metadata = el('emb-meta').checked;
   base.embed_thumbnail = el('emb-thumb').checked;
@@ -811,16 +816,6 @@ function syncPresetEditorConditionalRows() {
   if (prow2) prow2.classList.toggle('hidden', pm !== 'custom');
 }
 
-function presetQualityOptions() {
-  return [
-    { value: '', label: T('qBest') },
-    { value: '2160', label: '4K Ultra HD (2160p)' },
-    { value: '1440', label: '2K Quad HD (1440p)' },
-    { value: '1080', label: 'Full HD (1080p)' },
-    { value: '720', label: 'HD (720p)' },
-    { value: '480', label: 'SD (480p)' },
-  ];
-}
 function presetVcodecOptions() {
   return [
     { value: 'auto', label: 'Auto' },
@@ -878,7 +873,8 @@ function populatePresetEditor(preset) {
   };
   const get = (k) => (f[k] !== undefined ? f[k] : defaults[k]);
   el('preset-editor-name').value = preset ? (preset.name || '') : `Preset ${savedPresetsCache.length + 1}`;
-  cselectSet('preset-quality', presetQualityOptions(), String(get('quality') || ''));
+  const quality = String(get('quality') || '');
+  cselectSet('preset-quality', qualityOptions(quality), quality);
   el('preset-section').value = get('download_section') || '';
   el('preset-template').value = get('output_template') || '';
   el('preset-win-names').checked = !!get('windows_filenames');
@@ -892,7 +888,7 @@ function populatePresetEditor(preset) {
   cselectSet('preset-vcodec', presetVcodecOptions(), get('vcodec') || 'auto');
   cselectSet('preset-fps', presetFpsOptions(), String(get('fps_limit') || ''));
   el('preset-audio-only').checked = !!get('audio_only');
-  cselectSet('preset-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), get('audio_format') || 'mp3');
+  cselectSet('preset-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), get('audio_format') || 'mp3');
   cselectSet('preset-audio-quality', presetAudioQualityOptions(), String(get('audio_quality') || '0'));
   // subs
   el('preset-subs-enabled').checked = !!get('subs_enabled');
@@ -1299,6 +1295,18 @@ async function startDownload() {
   } else {
     fields = collectDlFields();
   }
+  const button = el('btn-dl-start');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await backend.validateDownload({ url, fields });
+  } catch (error) {
+    toast(error.message, true);
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  if (el('url').value.trim() !== url) return;
   el('url').value = '';
   el('dlpanel').classList.add('hidden');
   edgeFlash();
@@ -1765,7 +1773,7 @@ async function loadVideoPresets() {
     // refresh audio/video extra selects if they exist and meta ready
     if (cselects['dl-vcodec']) cselectSet('dl-vcodec', presetVcodecOptions(), cselectGet('dl-vcodec') || 'auto');
     if (cselects['dl-fps']) cselectSet('dl-fps', presetFpsOptions(), cselectGet('dl-fps') || '');
-    if (cselects['dl-audio-format']) cselectSet('dl-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), cselectGet('dl-audio-format') || 'mp3');
+    if (cselects['dl-audio-format']) cselectSet('dl-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), cselectGet('dl-audio-format') || 'mp3');
     if (cselects['dl-audio-quality']) cselectSet('dl-audio-quality', presetAudioQualityOptions(), cselectGet('dl-audio-quality') || '0');
     refreshSavedPresetSelect();
     renderPresetsList();
@@ -2741,12 +2749,12 @@ async function init() {
   cselectSet('quality', qualityOptions(), '');
   cselectSet('dl-vcodec', presetVcodecOptions(), 'auto');
   cselectSet('dl-fps', presetFpsOptions(), '');
-  cselectSet('dl-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), 'mp3');
+  cselectSet('dl-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), 'mp3');
   cselectSet('dl-audio-quality', presetAudioQualityOptions(), '0');
-  cselectSet('preset-quality', presetQualityOptions(), '');
+  cselectSet('preset-quality', qualityOptions(), '');
   cselectSet('preset-vcodec', presetVcodecOptions(), 'auto');
   cselectSet('preset-fps', presetFpsOptions(), '');
-  cselectSet('preset-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), 'mp3');
+  cselectSet('preset-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), 'mp3');
   cselectSet('preset-audio-quality', presetAudioQualityOptions(), '0');
   cselectSet('preset-sponsorblock', presetSponsorOptions(), 'off');
   cselectSet('preset-frags', ['2','4','8','16'].map((v) => ({ value: v, label: v })), '4');
@@ -2782,8 +2790,8 @@ async function init() {
   await loadVideoPresets();
   await loadConvertPresets();
   await loadMeta();
-  // after meta loaded, refresh dl audio format options
-  if (cselects['dl-audio-format']) cselectSet('dl-audio-format', (metaCache.audio_formats || ['mp3','flac','wav','m4a','opus']).map((v) => ({ value: v, label: v })), cselectGet('dl-audio-format') || 'mp3');
+  cselectSet('quality', qualityOptions(cselectGet('quality')), cselectGet('quality'));
+  cselectSet('dl-audio-format', metaCache.audio_formats.map((v) => ({ value: v, label: v })), settingsCache?.audio_format || 'mp3');
   renderSlots();
   pumpQueue();
   syncDlAudioMode();

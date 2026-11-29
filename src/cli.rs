@@ -393,13 +393,16 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
             ensure!(!args.positionals.is_empty(), "URL required");
             let fields = download_options(args, &cfg)?;
             let mut plans = Vec::new();
-            for url in &args.positionals {
-                let format = args.value("format");
-                let thumbnail = if command == "thumbnail" {
-                    Some(if format.is_empty() { "png" } else { &format })
+            let thumbnail = (command == "thumbnail").then(|| {
+                if args.has("format") {
+                    args.value("format")
+                } else if args.has("thumbnail-format") {
+                    args.value("thumbnail-format")
                 } else {
-                    None
-                };
+                    string(&cfg, "thumbnail_format")
+                }
+            });
+            for url in &args.positionals {
                 plans.push((
                     download::build(
                         url,
@@ -407,7 +410,7 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
                         &cfg,
                         &args.value("output-dir"),
                         args.boolean("playlist"),
-                        thumbnail,
+                        thumbnail.as_deref(),
                     )?,
                     command.into(),
                     url.clone(),
@@ -466,9 +469,9 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
 }
 
 pub fn download_options(args: &Arguments, cfg: &Value) -> Result<Value> {
-    let mut fields = cfg["preset_defaults"].clone();
-    if !fields.is_object() {
-        fields = config::download_fields();
+    let mut fields = json!({});
+    if cfg["preset_defaults"].is_object() {
+        config::merge(&mut fields, &cfg["preset_defaults"])?;
     }
     if args.has("preset") {
         let id = args.value("preset");
@@ -476,7 +479,7 @@ pub fn download_options(args: &Arguments, cfg: &Value) -> Result<Value> {
             .as_array()
             .and_then(|a| a.iter().find(|p| p["id"] == id))
         {
-            config::merge(&mut fields, &saved["fields"])?;
+            fields = saved["fields"].clone();
         } else {
             fields["video_preset"] = json!(id);
         }

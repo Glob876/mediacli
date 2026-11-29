@@ -685,7 +685,7 @@ impl App {
                 self.form = None;
             }
             "download" | "playlist" | "audio-download" | "thumbnail" => {
-                let mut values = config::download_fields();
+                let mut values = config::download_fields_for(&self.cfg);
                 if self.cfg["preset_defaults"].is_object() {
                     config::merge(&mut values, &self.cfg["preset_defaults"])?;
                 }
@@ -968,7 +968,7 @@ impl App {
                 "Select an existing preset, create, or manual"
             );
             if mode != wizard.mode {
-                let mut initial = config::download_fields();
+                let mut initial = config::download_fields_for(&self.cfg);
                 if mode == "manual" {
                     // Manual setup starts with clean fields, without a saved download preset.
                     initial["video_preset"] = json!("default");
@@ -2713,7 +2713,34 @@ impl App {
                 self.tr("↑↓ Поле  Enter Изменить / переключить  ←→ Вариант\nF2 Файлы  Ctrl+S Применить  Esc Отмена", "↑↓ Field  Enter Edit / toggle  ←→ Choice\nF2 Files  Ctrl+S Apply  Esc Cancel")
             };
             frame.render_widget(Clear, layout[2]);
-            frame.render_widget(Paragraph::new(form_help).style(style), layout[2]);
+            let warning = self
+                .download_wizard
+                .as_ref()
+                .filter(|wizard| wizard.step == 2 && form.action == "download-wizard")
+                .and_then(|wizard| {
+                    let mut values = wizard.values.clone();
+                    for field in &form.fields {
+                        values[&field.key] = if field.kind == "bool" {
+                            json!(field.value == "true")
+                        } else {
+                            json!(field.value)
+                        };
+                    }
+                    download::checked_options(&values, &self.cfg, wizard.command == "thumbnail")
+                        .err()
+                });
+            if let Some(warning) = warning {
+                let warning = warning.to_string();
+                let first = warning.lines().next().unwrap_or_default();
+                frame.render_widget(
+                    Paragraph::new(format!("⚠ {first}"))
+                        .wrap(Wrap { trim: true })
+                        .style(base_style.fg(ratatui::style::Color::Yellow)),
+                    layout[2],
+                );
+            } else {
+                frame.render_widget(Paragraph::new(form_help).style(style), layout[2]);
+            }
             if let Some(input) = &form.input {
                 let field = &form.fields[form.selected];
                 let mut popup = centered(area, 88, 75);
@@ -3125,6 +3152,14 @@ fn download_field_value(key: &str, value: &str, boolean: bool, cfg: &Value) -> S
         }
         .into();
     }
+    if key == "quality" && !value.is_empty() {
+        return match value {
+            "1440" => "2K (1440p)".into(),
+            "2160" => "4K (2160p)".into(),
+            "4320" => "8K (4320p)".into(),
+            _ => format!("{value}p"),
+        };
+    }
     if [
         "video_preset",
         "thumbnail_format",
@@ -3158,6 +3193,7 @@ fn field_choices(action: &str, key: &str) -> Vec<String> {
     let group = match key {
         "theme" => "themes",
         "audio_format" => "audio_formats",
+        "quality" if action == "download-wizard" => "video_heights",
         "thumbnail_format" => "thumbnail_format",
         "cookies_browser" => "browsers",
         "progress_style" => "progress_styles",
@@ -3287,8 +3323,8 @@ fn setting_label(key: &str, russian: bool) -> &str {
         ("output_dir", false) => "Save to",
         ("output_template", true) => "Шаблон имени файла",
         ("output_template", false) => "File name template",
-        ("quality", true) => "Макс. высота видео",
-        ("quality", false) => "Max video height",
+        ("quality", true) => "Макс. разрешение видео",
+        ("quality", false) => "Max video resolution",
         ("video_preset", true) => "Профиль обработки видео",
         ("video_preset", false) => "Video conversion profile",
         ("vcodec", true) => "Предпочитаемый видеокодек",
@@ -3476,6 +3512,20 @@ mod tests {
             .find(|field| field.key == "quality")
             .unwrap()
             .value = "720".into();
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+                .unwrap_err()
+                .to_string()
+                .contains("Enable subtitle downloads")
+        );
+        app.form
+            .as_mut()
+            .unwrap()
+            .fields
+            .iter_mut()
+            .find(|field| field.key == "subs_enabled")
+            .unwrap()
+            .toggle();
         next_download(&mut app);
         assert_eq!(app.download_wizard.as_ref().unwrap().step, 3);
         assert_eq!(
@@ -3762,9 +3812,12 @@ mod tests {
             .unwrap();
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
-        for character in "720".chars() {
-            app.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
-                .unwrap();
+        let choice = app.choice.as_ref().unwrap();
+        for height in ["420", "480", "720", "1080", "1440", "2160"] {
+            assert!(choice.values.iter().any(|value| value == height));
+        }
+        for _ in 0..choice.values.iter().position(|value| value == "720").unwrap() {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)).unwrap();
         }
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
@@ -3807,7 +3860,7 @@ mod tests {
                 .collect::<String>();
             assert!(rendered.contains("Video & audio"));
             if width == 80 {
-                assert!(rendered.contains("Max video height"));
+                assert!(rendered.contains("Max video resolution"));
                 assert!(rendered.contains("720"));
                 assert!(!rendered.contains("HTTP chunk size"));
             }
