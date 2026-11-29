@@ -243,7 +243,7 @@ Endpoints: `GET /api/status`, `POST /api/downloads`, `GET /api/tasks`,
 `GET /api/tasks/:id/events` (SSE progress stream), `GET /api/history`,
 `DELETE /api/history`, `POST /api/history/delete`, `GET /api/presets`,
 `GET /api/convert/presets`, `POST /api/convert` (ffmpeg в общей очереди),
-`GET /api/library` (файлы папки загрузок), `GET /api/library/file?name=`
+`GET /api/library?folder=` (файлы и подпапки библиотеки), `GET /api/library/file?name=`
 (Range-стрим для плеера, токен через `?token=`),
 `GET /api/library/thumb?name=` (JPEG-превью кадра, кеш в `<configDir>/thumbs`),
 `GET /api/browse?path=` (обзор ФС для вкладки конвертации),
@@ -254,36 +254,34 @@ Endpoints: `GET /api/status`, `POST /api/downloads`, `GET /api/tasks`,
 `POST /api/config/reset` (заводские, как в TUI). Without `MEDIACLI_TOKEN` (or
 `--token`) auth is disabled — dev mode only.
 
-## 🖥️ Desktop Shell (Electron, experimental)
+## 🖥️ MediaGUI 2.0
 
-`electron/` is a Chromium shell over the daemon API above — no engine logic
-is duplicated there; presets/history/config all come from Rust.
-
-```bash
-cd electron && npm install
-npm start            # needs dist/mediacli built via ./build.sh
-npm run dev          # UI-only mock mode, no Rust binary needed
-./build.sh --package # AppImage/deb into electron/release/ (--win/--mac on their OS)
-```
-
-Shortcut for everything-at-once (build-if-stale, npm ci-if-missing,
-Electron download-if-missing, then launch, no sudo needed):
+MediaGUI работает на том же ядре, что и MediaCLI. Настройки, пресеты и история
+общие для терминала и графического интерфейса.
 
 ```bash
-./run.sh --electron  # or ./run.sh -e
+./run.sh --electron        # сборка и запуск из корня проекта
+npm --prefix electron run dev  # интерфейс с тестовыми данными
+./build.sh --package       # Linux. Для других платформ см. --win и --mac
 ```
 
-Shell UI: пустая главная с полупрозрачным полем ссылки (кнопка `→` скачивает,
-`⚙` открывает пресеты — обе SVG), drag&drop файла в окно открывает Конвертацию;
-старт загрузки подсвечивает периметр экрана, слоты заменяют заголовок
-(размер — Ctrl+колесо, группировка — очередь строго по одной, состояние
-переживает перезапуск, клик по слоту разворачивает живые логи,
-двойной клик — логи на весь экран);
-настройки — вкладки слева, включая настройку пути к ffmpeg с проверкой;
-при активных загрузках/конвертациях окно не закроется молча —
-появится «Вы уверены?» с числом задач; `Shift+H` — история, `Shift+I` — настройки,
-`Esc` — закрыть. Языки `ru` / `en` / `en-US`,
-акцентный цвет настраивается (`accent_color` в конфиге).
+- **Загрузки.** Вставьте несколько ссылок, чтобы поставить их в очередь.
+  Доступны плейлисты, извлечение аудио, скачивание обложек в PNG, JPG и WebP,
+  сохранённые пресеты и поля загрузки MediaCLI в JSON. Enter запускает загрузку,
+  Shift+Enter вставляет новую строку.
+- **Очередь и библиотека.** В очереди видны загрузки, конвертации и экспорты.
+  Есть фильтр по состоянию, отмена, повтор и журнал задачи. Список задач
+  сохраняется между запусками. Библиотека открывает папки плейлистов и
+  ищет файлы по имени.
+- **Редактор.** Откройте или перетащите медиафайл. Добавьте действия,
+  посмотрите предпросмотр и запустите экспорт. Доступны склейка, извлечение
+  дорожек, стабилизация, звуковая волна, экспорт фрагментов и целевой размер.
+  Пакетный экспорт проверяет входные файлы и имена результатов перед запуском.
+  При необходимости можно загрузить или сохранить проект в формате
+  `mediacli pipeline --project`.
+- **Оформление.** Переключатель «Прямые углы» находится в разделе
+  «Настройки → Интерфейс» и применяется сразу. Там же настраивается акцентный
+  цвет. Shift+P открывает команды, Shift+H — историю, Alt+3 — редактор.
 
 > [!NOTE]
 > The installer includes FFmpeg, ffprobe and Deno. yt-dlp is downloaded and

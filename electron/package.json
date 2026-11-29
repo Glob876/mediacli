@@ -1,7 +1,8 @@
 {
   "name": "mediagui-shell",
-  "version": "1.2.0",
-  "description": "MediaGUI desktop shell over the Rust daemon API",
+  "version": "2.0.0",
+  "description": "Desktop workspace for media downloads, conversion and editing",
+  "license": "MIT",
   "private": true,
   "author": "Glob876",
   "main": "compiled/main.js",

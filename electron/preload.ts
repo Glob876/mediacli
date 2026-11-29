@@ -7,7 +7,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ActiveReport } from './types';
 
 contextBridge.exposeInMainWorld('mediacliShell', {
-  version: '1.2.0',
+  version: '2.0.0',
   pick: (kind: 'files' | 'folder') => ipcRenderer.invoke('mediagui:pick', kind),
   readClipboard: () => ipcRenderer.invoke('mediagui:clipboard'),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
