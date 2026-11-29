@@ -778,6 +778,26 @@ if (MOCK) {
 
 const backend = (MOCK ? mockApi : api) as typeof api & { subscribe?: (id: number, callback: (task: any) => void) => void };
 
+function interfaceIcon(name: string) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  svg.classList.add('ic');
+  svg.setAttribute('aria-hidden', 'true');
+  const symbol = document.createElementNS(namespace, 'use');
+  symbol.setAttribute('href', `#i-${name}`);
+  svg.appendChild(symbol);
+  return svg;
+}
+
+function browseLabel(name: string, icon: string) {
+  const label = document.createElement('span');
+  label.className = 'browse-label';
+  const caption = document.createElement('span');
+  caption.textContent = name;
+  label.append(interfaceIcon(icon), caption);
+  return label;
+}
+
 /* ================= Виды (только горячие клавиши) ================= */
 let currentView = 'home';
 
@@ -1736,6 +1756,7 @@ async function loadLibrary(folder = libraryFolder) {
       const path = folder ? `${folder}/${name}` : name;
       const button = taskButton(name, () => loadLibrary(path));
       button.classList.add('library-folder');
+      button.prepend(interfaceIcon('folder'));
       button.dataset.filename = name;
       folders.appendChild(button);
     }
@@ -1775,7 +1796,7 @@ async function loadLibrary(folder = libraryFolder) {
         }
         const play = document.createElement('div');
         play.className = 'play';
-        play.textContent = '▶';
+        play.appendChild(interfaceIcon('play'));
         wrap.appendChild(play);
         wrap.onclick = () => openLightbox(f.name, 'video', backend.fileUrl(relativeName));
         card.appendChild(wrap);
@@ -1786,7 +1807,7 @@ async function loadLibrary(folder = libraryFolder) {
         thumbPlaceholder(wrap, f.name);
         const play = document.createElement('div');
         play.className = 'play';
-        play.textContent = '▶';
+        play.appendChild(interfaceIcon('play'));
         wrap.appendChild(play);
         wrap.onclick = () => openLightbox(f.name, 'audio', backend.fileUrl(relativeName));
         card.appendChild(wrap);
@@ -1961,9 +1982,7 @@ async function loadBrowse(path) {
       const row = document.createElement('div');
       row.className = 'brow';
       row.style.setProperty('--i', String(i));
-      const label = document.createElement('span');
-      label.textContent = `📁 ${d}`;
-      row.appendChild(label);
+      row.appendChild(browseLabel(d, 'folder'));
       row.onclick = () => loadBrowse(currentBrowsePath + '/' + d);
       dirsBox.appendChild(row);
     });
@@ -1972,8 +1991,7 @@ async function loadBrowse(path) {
       row.className = 'brow';
       row.style.setProperty('--i', String(i));
       if (el('conv-input').value.endsWith(f.name)) row.classList.add('selected');
-      const left = document.createElement('span');
-      left.textContent = `${f.is_media ? '🎬' : '📄'} ${f.name}`;
+      const left = browseLabel(f.name, f.is_media ? 'film' : 'file');
       const right = document.createElement('span');
       right.className = 'sz';
       right.textContent = fmtSize(f.size);
@@ -3243,19 +3261,19 @@ const wsOpTypes = [
 ];
 
 const wsTagCatalog = [
-  {type:'trim', icon:'✂️', ru:'Обрезка', en:'Trim', descRu:'Оставить нужный отрезок видео или аудио', descEn:'Keep a segment of video or audio'},
-  {type:'aspect', icon:'▣', ru:'Формат кадра', en:'Aspect ratio', descRu:'Обрезать края или добавить поля', descEn:'Crop edges or add bars'},
-  {type:'audio', icon:'🔊', ru:'Громкость', en:'Volume', descRu:'Изменить или нормализовать звук', descEn:'Adjust or normalize audio'},
-  {type:'transcode', icon:'🎞️', ru:'Кодеки', en:'Codecs', descRu:'Выбрать формат файла и кодеки', descEn:'Choose file format and codecs'},
-  {type:'filter', icon:'✨', ru:'Фильтры', en:'Filters', descRu:'Видео и аудио фильтры FFmpeg', descEn:'FFmpeg video and audio filters'},
-  {type:'mux', icon:'🎵', ru:'Добавить аудио', en:'Add audio', descRu:'Добавить внешнюю звуковую дорожку', descEn:'Add an external audio track'},
-  {type:'subtitle', icon:'💬', ru:'Субтитры', en:'Subtitles', descRu:'Встроить или наложить субтитры', descEn:'Embed or burn subtitles'},
-  {type:'metadata', icon:'🏷️', ru:'Данные файла', en:'Metadata', descRu:'Заголовок и исполнитель', descEn:'Title and artist'},
-  {type:'scale', icon:'↔️', ru:'Размер', en:'Resize', descRu:'Изменить разрешение', descEn:'Change resolution'},
-  {type:'concat', icon:'⊕', ru:'Склейка', en:'Join files', descRu:'Объединить несколько файлов по порядку', descEn:'Join several files in order'},
-  {type:'demux', icon:'↗', ru:'Извлечь дорожку', en:'Extract stream', descRu:'Сохранить дорожку в отдельный файл', descEn:'Save one stream as a separate file'},
-  {type:'stabilize', icon:'⊞', ru:'Стабилизация', en:'Stabilise', descRu:'Уменьшить дрожание камеры', descEn:'Reduce camera shake'},
-  {type:'fps', icon:'⏱️', ru:'Частота кадров', en:'Frame rate', descRu:'Изменить FPS', descEn:'Change FPS'},
+  {type:'trim', icon:'scissors', ru:'Обрезка', en:'Trim', descRu:'Оставить нужный отрезок видео или аудио', descEn:'Keep a segment of video or audio'},
+  {type:'aspect', icon:'frame', ru:'Формат кадра', en:'Aspect ratio', descRu:'Обрезать края или добавить поля', descEn:'Crop edges or add bars'},
+  {type:'audio', icon:'volume', ru:'Громкость', en:'Volume', descRu:'Изменить или нормализовать звук', descEn:'Adjust or normalize audio'},
+  {type:'transcode', icon:'codecs', ru:'Кодеки', en:'Codecs', descRu:'Выбрать формат файла и кодеки', descEn:'Choose file format and codecs'},
+  {type:'filter', icon:'filter', ru:'Фильтры', en:'Filters', descRu:'Видео и аудио фильтры FFmpeg', descEn:'FFmpeg video and audio filters'},
+  {type:'mux', icon:'music', ru:'Добавить аудио', en:'Add audio', descRu:'Добавить внешнюю звуковую дорожку', descEn:'Add an external audio track'},
+  {type:'subtitle', icon:'subtitles', ru:'Субтитры', en:'Subtitles', descRu:'Встроить или наложить субтитры', descEn:'Embed or burn subtitles'},
+  {type:'metadata', icon:'tag', ru:'Данные файла', en:'Metadata', descRu:'Заголовок и исполнитель', descEn:'Title and artist'},
+  {type:'scale', icon:'resize', ru:'Размер', en:'Resize', descRu:'Изменить разрешение', descEn:'Change resolution'},
+  {type:'concat', icon:'join', ru:'Склейка', en:'Join files', descRu:'Объединить несколько файлов по порядку', descEn:'Join several files in order'},
+  {type:'demux', icon:'extract', ru:'Извлечь дорожку', en:'Extract stream', descRu:'Сохранить дорожку в отдельный файл', descEn:'Save one stream as a separate file'},
+  {type:'stabilize', icon:'stabilize', ru:'Стабилизация', en:'Stabilise', descRu:'Уменьшить дрожание камеры', descEn:'Reduce camera shake'},
+  {type:'fps', icon:'clock', ru:'Частота кадров', en:'Frame rate', descRu:'Изменить FPS', descEn:'Change FPS'},
 ];
 const wsTagLabel = tag => state.lang === 'ru' ? tag.ru : tag.en;
 let wsModalType = '';
@@ -3380,7 +3398,7 @@ function wsRenderTagPalette() {
   wsTagCatalog.forEach(tag=>{
     const button=document.createElement('button'); button.className='ws-tag'; button.type='button'; button.draggable=true;
     button.title=state.lang==='ru' ? tag.descRu : tag.descEn;
-    const icon=document.createElement('span'); icon.className='ws-tag-icon'; icon.textContent=tag.icon;
+    const icon = interfaceIcon(tag.icon);
     const label=document.createElement('span'); label.className='ws-tag-name'; label.textContent=wsTagLabel(tag);
     button.append(icon,label);
     button.onclick=()=>wsOpenTagModal(tag.type);
@@ -3399,7 +3417,7 @@ function wsRenderOps() {
   wsOps.forEach((op, idx) => {
     const tag=wsTagCatalog.find(x=>x.type===op.type);
     const chip=document.createElement('button'); chip.type='button'; chip.className='ws-selected-tag';
-    const icon=document.createElement('span'); icon.textContent=tag?.icon || '⚙️';
+    const icon = interfaceIcon(tag?.icon ?? 'gear');
     const name=document.createElement('strong'); name.textContent=tag ? wsTagLabel(tag) : op.type;
     const summary=document.createElement('span'); summary.className='ws-tag-summary';
     if (op.type==='trim') summary.textContent=`${op.config.start || '0'} → ${op.config.end || '∞'}`;
@@ -3440,12 +3458,12 @@ async function wsLoadBrowse(path) {
     dirsEl.innerHTML = ''; filesEl.innerHTML = '';
     (data.dirs||[]).forEach((d,i)=>{
       const div=document.createElement('div'); div.className='brow'; div.style.setProperty('--i',i);
-      div.textContent=`📁 ${d}`; div.onclick=()=>wsLoadBrowse(data.path.replace(/\/$/,'')+'/'+d);
+      div.appendChild(browseLabel(d, 'folder')); div.onclick=()=>wsLoadBrowse(data.path.replace(/\/$/,'')+'/'+d);
       dirsEl.appendChild(div);
     });
     (data.files||[]).forEach((f,i)=>{
       const div=document.createElement('div'); div.className='brow'+(f.is_media?' is_media':''); div.style.setProperty('--i',i);
-      const name=document.createElement('span'); name.textContent=f.name;
+      const name = browseLabel(f.name, f.is_media ? 'film' : 'file');
       const size=document.createElement('span'); size.className='sz'; size.textContent=`${(f.size/1024/1024).toFixed(1)} MB`;
       div.append(name,size);
       div.onclick=()=>{ void wsOpenFile(data.path.replace(/\/$/,'')+'/'+f.name); };
