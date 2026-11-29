@@ -240,7 +240,7 @@ const I18N = {
   },
 };
 
-const T = (key) => (I18N[state.lang] && I18N[state.lang][key]) || I18N.ru[key] || key;
+const T = (key) => desktopText(key, state.lang) || (I18N[state.lang] && I18N[state.lang][key]) || I18N.ru[key] || key;
 Object.assign(I18N.ru, {
   wsOpen:'Открыть', wsTrimTitle:'Обрезка длины', wsTrimHint:'Укажите начало и конец. Работает для видео и аудио.',
   wsSetStart:'Начало = позиция плеера', wsSetEnd:'Конец = позиция плеера', wsFastCut:'Быстро, по ключевым кадрам',
@@ -308,7 +308,9 @@ function applyI18n() {
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((n) => { n.textContent = T(n.dataset.i18n); });
   document.querySelectorAll<HTMLInputElement>('[data-i18n-ph]').forEach((n) => { n.placeholder = T(n.dataset.i18nPh); });
   document.querySelectorAll<HTMLElement>('[data-i18n-title]').forEach((n) => { n.title = T(n.dataset.i18nTitle); });
+  document.querySelectorAll<HTMLElement>('[data-i18n-aria]').forEach((n) => n.setAttribute('aria-label', T(n.dataset.i18nAria)));
   document.documentElement.lang = state.lang;
+  updateAppNavigation();
   cselectSet('quality', qualityOptions(cselectGet('quality')), cselectGet('quality'));
   cselectSet('preset-quality', qualityOptions(cselectGet('preset-quality')), cselectGet('preset-quality'));
   if (videoPresetsCache.length) {
@@ -524,9 +526,13 @@ const api = {
   presets: () => api.req('GET', '/api/presets'),
   convertPresets: () => api.req('GET', '/api/convert/presets'),
   convert: (payload) => api.req('POST', '/api/convert', payload),
-  library: () => api.req('GET', '/api/library'),
+  library: (folder = '') => api.req('GET', '/api/library?' + new URLSearchParams({ folder })),
   browse: (path) => api.req('GET', '/api/browse?path=' + encodeURIComponent(path || '')),
   tasks: () => api.req('GET', '/api/tasks'),
+  waveform: (input: string, start: number) => api.req('GET', '/api/waveform?' + new URLSearchParams({ path: input, start: String(start) })),
+  ranges: (payload) => api.req('POST', '/api/ranges', payload),
+  retryTask: (id: number) => api.req('POST', `/api/tasks/${id}/retry`),
+  retryHistory: (index: number, entry: unknown) => api.req('POST', `/api/history/${index}/retry`, { entry }),
   download: (payload) => api.req('POST', '/api/downloads', payload),
   validateDownload: (payload) => api.req('POST', '/api/downloads/validate', payload),
   cancel: (id) => api.req('POST', `/api/tasks/${id}/cancel`),
@@ -537,6 +543,7 @@ const api = {
   saveConfig: (cfg) => api.req('PUT', '/api/config', cfg),
   resetConfig: () => api.req('POST', '/api/config/reset'),
   status: () => api.req('GET', '/api/status'),
+  updateDownloader: () => api.req('POST', '/api/tools/yt-dlp', { update: true }),
   meta: () => api.req('GET', '/api/meta'),
   task: (id: number): Promise<TaskSnapshot> => api.req('GET', `/api/tasks/${id}`),
   ffmpegCheck: (path) => api.req('GET', '/api/tools/ffmpeg?path=' + encodeURIComponent(path || '')),
@@ -563,6 +570,7 @@ const mockApi: Record<string, any> = {
   _id: 0,
   _tasks: [],
   _listeners: {},
+  _mediaPresets: [],
   _history: [{ time: '2026-01-01 10:00:00', type: 'Download', source: 'https://example/v', target: 'video.mp4', status: 'Success' }],
   _config: {
     download_dir: '/tmp/MediaGUI', language: 'ru', video_preset: 'default',
@@ -601,7 +609,9 @@ const mockApi: Record<string, any> = {
     };
   },
   async convertPresets() { return { convert_presets: this._convertPresets }; },
-  async library() { return { dir: '/tmp/MediaGUI', files: this._library }; },
+  async library(folder = '') {
+    return { dir: folder ? `/tmp/MediaGUI/${folder}` : '/tmp/MediaGUI', dirs: folder ? [] : ['Playlist'], files: this._library };
+  },
   async browse() {
     return {
       path: this._browsePath, parent: '/tmp',
@@ -617,6 +627,7 @@ const mockApi: Record<string, any> = {
     };
     this._tasks.unshift(task);
     const timer = setInterval(() => {
+      if (task.status === 'cancelled') { clearInterval(timer); (this._listeners[task.id] || []).forEach((cb) => cb({ ...task })); return; }
       task.progress = Math.min(100, task.progress + 9);
       task.stage = `[Convert] ${task.progress.toFixed(1)}%`;
       (this._listeners[task.id] || []).forEach((cb) => cb({ ...task }));
@@ -638,6 +649,7 @@ const mockApi: Record<string, any> = {
     };
     this._tasks.unshift(task);
     const timer = setInterval(() => {
+      if (task.status === 'cancelled') { clearInterval(timer); (this._listeners[task.id] || []).forEach((cb) => cb({ ...task })); return; }
       task.progress = Math.min(100, task.progress + 7);
       task.stage = `[Download] ${task.progress.toFixed(1)}%`;
       (this._listeners[task.id] || []).forEach((cb) => cb({ ...task }));
@@ -705,17 +717,44 @@ const mockApi: Record<string, any> = {
   },
   async probe(path) { return { path, format:{ format_name:'mp4', duration:'60', duration_sec:60, size:'1000000', bit_rate:'200000', tags:{} }, streams:[{index:0, codec_type:'video', codec_name:'h264', width:1920, height:1080, pix_fmt:'yuv420p'}], chapters:[] }; },
   async pipelineDryRun(payload){ return { commands:[`ffmpeg -y -i ${payload.inputs[0]} -c:v libx264 mock_out.mp4`], count:1 }; },
-  async pipelineRun(payload){ const id=++this._id; this._tasks.unshift({id, title:'Pipeline mock', source:payload.inputs[0], status:'running', progress:10}); return { task_ids:[id], group_id:'mock_group' }; },
+  async pipelineRun(payload) {
+    const { task_id, output } = await this.convert({ input: payload.inputs[0], output: payload.output?.path });
+    return { task_ids: [task_id], group_id: 'mock_group', target: output };
+  },
   async pipelinePreview(payload){ return { preview_path:'#', command:'mock preview' }; },
-  async mediaPresets(){ return { presets:[] }; },
-  async saveMediaPreset(p){ return { ok:true, preset:p }; },
+  async mediaPresets() { return { presets: this._mediaPresets }; },
+  async saveMediaPreset(payload) {
+    const preset = { id: `mock_${this._mediaPresets.length + 1}`, ...payload };
+    this._mediaPresets.push(preset);
+    return { ok: true, preset };
+  },
   async deleteMediaPreset(id){ return { ok:true }; },
-  async batch(payload){ return { task_ids:[] , count:0}; },
+  async batch(payload) {
+    const items = payload.inputs.map(input => ({ input, output: input + '.out.mp4', valid: true }));
+    const report = { items, valid_count: items.length, invalid_count: 0 };
+    if (payload.dry_run) return report;
+    const task_ids = [];
+    for (const input of payload.inputs) {
+      const task = await this.pipelineRun({ inputs: [input] });
+      task_ids.push(...task.task_ids);
+    }
+    return { task_ids, count: task_ids.length, report };
+  },
+  async ranges(payload) { return this.pipelineRun({ inputs: [payload.input] }); },
+  async waveform() { return Array.from({ length: 80 }, (_, index) => Math.abs(Math.sin(index / 5) * Math.cos(index / 11))); },
+  async retryTask(id) {
+    const task = await this.task(id);
+    return { task_ids: [(await this.download({ url: task.source })).task_id] };
+  },
+  async retryHistory(_index, entry) {
+    return { task_ids: [(await this.download({ url: entry.source })).task_id] };
+  },
   async ffmpegCheck(path) {
     if (path && path.includes('bad')) return { configured: path, resolved: path, found: false, error: 'mock: file not found' };
     return { configured: path || '', resolved: 'ffmpeg', found: true, version: 'mock ffmpeg 7.x' };
   },
   async ffprobeCheck(path){ return { configured:path||'', resolved:'ffprobe', found:true, version:'mock ffprobe 7.x'}; },
+  async updateDownloader() { return { path: '/usr/bin/yt-dlp' }; },
   async status() {
     return {
       ok: true, version: 'mock',
@@ -740,7 +779,11 @@ if (MOCK) {
 const backend = (MOCK ? mockApi : api) as typeof api & { subscribe?: (id: number, callback: (task: any) => void) => void };
 
 /* ================= Виды (только горячие клавиши) ================= */
+let currentView = 'home';
+
 function showView(name) {
+   currentView = name;
+   updateAppNavigation();
    document.querySelectorAll<HTMLElement>('.view').forEach((p) => {
      const show = p.id === `view-${name}`;
      p.classList.toggle('hidden', !show);
@@ -751,6 +794,7 @@ function showView(name) {
      }
    });
     if (name === 'home') renderSlots();
+    if (name === 'queue') void refreshTaskQueue(true);
     if (name === 'library') loadLibrary();
     if (name === 'convert') { loadConvertPresets(); loadBrowse(currentBrowsePath); }
     if (name === 'settings') loadSettings();
@@ -1093,12 +1137,12 @@ let groups = [];  // {id,name,createdAt}
 let groupSeq = 0;
 let slotSeq = 0;
 const selected = new Set();
-const TERMINAL = ['done', 'failed', 'cancelled'];
+const TERMINAL = ['done', 'failed', 'cancelled', 'interrupted'];
 const isTerminalSlot = (s) => TERMINAL.includes(s.status);
 
 function persistUI() {
   try {
-    const term = slots.filter(isTerminalSlot).slice(-30);
+    const term = slots.filter(isTerminalSlot).slice(0, 30);
     const live = slots.filter((s) => !isTerminalSlot(s));
     localStorage.setItem('mc_ui_v1', JSON.stringify({ slots: [...live, ...term], groups, groupSeq, slotSeq }));
   } catch { /* приватный режим — просто не сохраняем */ }
@@ -1116,7 +1160,7 @@ function restoreUI() {
     // Задачи прошлого запуска мертвы вместе с демоном — помечаем честно.
     // Развёрнутые логи закрываем: контент подтянется заново при клике.
     slots.forEach((s) => {
-      if (s.status === 'active') { s.status = 'failed'; s.stage = T('interrupted'); s.progress = 0; }
+      if (s.status === 'active') { s.status = 'interrupted'; s.stage = T('statusInterrupted'); s.progress = 0; }
       s.open = false;
     });
     // Чистим ссылки на удалённые группы.
@@ -1147,10 +1191,14 @@ async function startSlot(slot) {
   paintSlot(slot);
   persistUI();
   try {
-    const { task_id } = await backend.download({ url: slot.url, fields: slot.fields });
+    const { task_id } = await backend.download({
+      url: slot.url, fields: slot.fields, ...slot.downloadOptions,
+    });
     slot.taskId = task_id;
     // Слот могли удалить/расформировать, пока шёл запрос, — проверяем.
     if (!slots.includes(slot)) return;
+    persistUI();
+    paintSlot(slot);
     subscribeSlot(slot);
   } catch (e) {
     if (!slots.includes(slot)) return;
@@ -1203,7 +1251,7 @@ function subscribeSlot(slot) {
   const onSnap = (snap) => {
     if (!slots.includes(slot)) { stopSlotLive(slot); return; }
     slot._lastSnapAt = Date.now();
-    slot.title = snap.title || snap.source || slot.title;
+    slot.title = snap.title && snap.title !== 'Download' ? snap.title : (snap.source || slot.url);
     slot.stage = snap.stage || snap.status;
     slot.progress = snap.progress || 0;
     if (TERMINAL.includes(snap.status)) {
@@ -1259,15 +1307,15 @@ function subscribeSlot(slot) {
 function trimTerminal() {
   const term = slots.filter(isTerminalSlot);
   if (term.length > 30) {
-    const drop = new Set(term.slice(0, term.length - 30).map((s) => s.key));
+    const drop = new Set(term.slice(30).map((s) => s.key));
     slots = slots.filter((s) => !drop.has(s.key));
   }
 }
 
-function createDownloadSlot(url, fields) {
+function createDownloadSlot(url, fields, downloadOptions = {}) {
   const slot = {
     key: `s${Date.now()}_${slotSeq++}`,
-    url, fields,
+    url, fields, downloadOptions,
     status: 'waiting',
     taskId: null,
     groupId: null,
@@ -1277,42 +1325,57 @@ function createDownloadSlot(url, fields) {
     progress: 0,
   };
   slots.unshift(slot);
-  renderSlots();
-  persistUI();
-  pumpQueue();
   return slot;
 }
 
 async function startDownload() {
-  const url = el('url').value.trim();
-  if (!url) return;
-  let fields;
-  const savedId = cselectGet('dl-saved-preset');
-  if (savedId) {
-    const p = savedPresetsCache.find((x) => x.id === savedId);
-    if (p && p.fields) fields = { ...p.fields };
-    else fields = collectDlFields();
-  } else {
-    fields = collectDlFields();
-  }
+  const draft: string = el('url').value;
+  const urls = [...new Set(draft.trim().split(/\s+/).filter(Boolean))];
+  if (urls.length === 0) return;
   const button = el('btn-dl-start');
   if (button.disabled) return;
+  const savedId = cselectGet('dl-saved-preset');
+  const preset = savedPresetsCache.find((entry) => entry.id === savedId);
+  const baseFields = preset?.fields ? { ...preset.fields } : collectDlFields();
+  const kind = el('dl-kind').value;
+  if (kind === 'audio' && !baseFields.audio_only) {
+    baseFields.audio_only = true;
+    baseFields.audio_format = cselectGet('dl-audio-format') || settingsCache?.audio_format || 'mp3';
+    baseFields.audio_quality = cselectGet('dl-audio-quality') || '0';
+    baseFields.embed_subs = false;
+  }
+  const downloadOptions = {
+    is_playlist: el('dl-playlist').checked,
+    out_dir: el('dl-output-dir').value.trim(),
+    thumbnail: ['png', 'jpg', 'webp'].includes(kind) ? kind : '',
+  };
+
   button.disabled = true;
   try {
-    await backend.validateDownload({ url, fields });
+    const overrideText = el('dl-overrides').value.trim();
+    const overrides = overrideText ? JSON.parse(overrideText) : {};
+    if (!overrides || Array.isArray(overrides) || typeof overrides !== 'object') {
+      throw new Error(T('invalidOverrides'));
+    }
+    const fields = { ...baseFields, ...overrides };
+    for (const url of urls) {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error(`${T('invalidDownloadLink')} ${url}`);
+      }
+      await backend.validateDownload({ url, fields, ...downloadOptions });
+    }
+    if (el('url').value === draft) el('url').value = '';
+    el('download-filter').value = 'all';
+    urls.forEach((url) => createDownloadSlot(url, { ...fields }, downloadOptions));
+    renderSlots();
+    persistUI();
+    pumpQueue();
   } catch (error) {
-    toast(error.message, true);
-    return;
+    toast(error instanceof TypeError ? T('invalidDownloadLink') : error.message, true);
   } finally {
     button.disabled = false;
   }
-  if (el('url').value.trim() !== url) return;
-  el('url').value = '';
-  el('dlpanel').classList.add('hidden');
-  edgeFlash();
-  // Слот появляется вместо заголовка с подсказками.
-  showView('home');
-  createDownloadSlot(url, fields);
 }
 
 /* ---------- Рендер слотов ---------- */
@@ -1439,18 +1502,20 @@ function slotCard(slot, idx) {
   div.id = `slot-${slot.key}`;
   div.style.setProperty('--i', idx);
 
-  const main = document.createElement('div');
+  const main = document.createElement('button');
+  main.type = 'button';
   main.className = 'slot-main';
+  main.setAttribute('aria-expanded', String(!!slot.open));
   main.title = slot.url;
   main.onclick = () => handleSlotMainClick(slot, div);
 
-  const title = document.createElement('div');
+  const title = document.createElement('span');
   title.className = 'dl-title';
   title.textContent = slot.title || slot.url;
   title.title = slot.url;
   main.appendChild(title);
 
-  const stage = document.createElement('div');
+  const stage = document.createElement('span');
   stage.className = 'dl-stage';
   main.appendChild(stage);
   div.appendChild(main);
@@ -1468,24 +1533,34 @@ function slotCard(slot, idx) {
   const foot = document.createElement('div');
   foot.className = 'slot-foot';
   const act = document.createElement('button');
-  act.className = 'btn small' + (slot.status === 'active' ? '' : ' danger');
-  if (slot.status === 'active') {
-    act.textContent = T('cancel');
-    act.onclick = async () => {
-      try { await backend.cancel(slot.taskId); } catch (e) { toast(`${T('tErr')}: ${e.message}`, true); }
-    };
-  } else {
-    act.textContent = T('removeSlot');
-    act.onclick = () => {
-      stopSlotLive(slot);
-      slots = slots.filter((s) => s !== slot);
-      selected.delete(slot.key);
+  act.className = 'btn small slot-action';
+  act.onclick = async () => {
+    if (slot.status === 'active') {
+      act.disabled = true;
+      try { await backend.cancel(slot.taskId); } catch (error) { toast(error.message, true); }
+      if (act.isConnected) act.disabled = false;
+      return;
+    }
+    stopSlotLive(slot);
+    slots = slots.filter((entry) => entry !== slot);
+    selected.delete(slot.key);
+    renderSlots();
+    persistUI();
+    pumpQueue();
+  };
+  foot.appendChild(act);
+  if (['failed', 'cancelled', 'interrupted'].includes(slot.status)) {
+    foot.appendChild(taskButton(T('retryTask'), () => {
+      slot.taskId = null;
+      slot.status = 'waiting';
+      slot.stage = T('queued');
+      slot.progress = 0;
+      el('download-filter').value = 'all';
       renderSlots();
       persistUI();
       pumpQueue();
-    };
+    }));
   }
-  foot.appendChild(act);
   const sp = document.createElement('span');
   sp.className = 'spacer';
   foot.appendChild(sp);
@@ -1521,6 +1596,8 @@ function slotCard(slot, idx) {
 }
 
 function paintSlotInto(slot, div) {
+  div.classList.toggle('waiting', slot.status === 'waiting');
+  div.classList.toggle('active', slot.status === 'active');
   div.querySelector('.dl-title').textContent = slot.title || slot.url;
   const stageEl = div.querySelector('.dl-stage');
   stageEl.innerHTML = '';
@@ -1532,7 +1609,10 @@ function paintSlotInto(slot, div) {
   stageEl.appendChild(document.createTextNode(slot.stage || slot.status));
   div.querySelector('progress').value = slot.progress || 0;
   const st = div.querySelector('.st');
-  if (st) st.textContent = slot.status === 'waiting' ? T('waiting') : slot.status;
+  if (st) st.textContent = taskStatus(slot.status);
+  const action: HTMLButtonElement = div.querySelector('.slot-action');
+  action.textContent = slot.status === 'active' ? T('cancel') : T('removeSlot');
+  action.disabled = slot.status === 'active' && slot.taskId == null;
   div.querySelector('.pc').textContent = `${(slot.progress || 0).toFixed(1)}%`;
 }
 
@@ -1561,6 +1641,11 @@ function renderSlots() {
   empty.classList.add('hidden');
   wrap.classList.remove('hidden');
 
+  const filter = el('download-filter').value;
+  const visible = slots.filter((slot) => matchesTaskFilter(slot.status, filter));
+  el('download-count').textContent = `${visible.length} / ${slots.length}`;
+  el('downloads-no-matches').classList.toggle('hidden', visible.length > 0);
+
   // Кнопка группировки.
   const gb = el('btn-group');
   if (selected.size >= 2) {
@@ -1574,7 +1659,7 @@ function renderSlots() {
   gbox.innerHTML = '';
   const ordered = [...groups].sort((a, b) => a.createdAt - b.createdAt);
   ordered.forEach((g) => {
-    const members = slots.filter((s) => s.groupId === g.id);
+    const members = visible.filter((s) => s.groupId === g.id);
     if (!members.length) return;
     const gd = document.createElement('div');
     gd.className = 'group';
@@ -1591,7 +1676,7 @@ function renderSlots() {
     un.className = 'btn small';
     un.textContent = T('ungroup');
     un.onclick = () => {
-      members.forEach((m) => { m.groupId = null; });
+      slots.filter((slot) => slot.groupId === g.id).forEach((slot) => { slot.groupId = null; });
       renderSlots();
       persistUI();
       pumpQueue();
@@ -1610,7 +1695,7 @@ function renderSlots() {
 
   // Вне групп.
   box.innerHTML = '';
-  slots.filter((s) => !s.groupId).forEach((s, i) => box.appendChild(slotCard(s, i)));
+  visible.filter((s) => !s.groupId).forEach((s, i) => box.appendChild(slotCard(s, i)));
   syncLogPolls();
 }
 
@@ -1631,17 +1716,37 @@ function thumbPlaceholder(wrap, name) {
   wrap.innerHTML = `<div class="ph">${isAudio(name) ? '♪' : '▣'}</div>`;
 }
 
-async function loadLibrary() {
+let libraryFolder = '';
+let libraryRequest = 0;
+
+async function loadLibrary(folder = libraryFolder) {
+  const request = ++libraryRequest;
   const box = el('library');
   box.innerHTML = `<div class="muted small">${T('loading')}</div>`;
   try {
-    const { dir, files } = await backend.library();
+    const { dir, dirs = [], files } = await backend.library(folder);
+    if (request !== libraryRequest) return;
+    libraryFolder = folder;
+    el('btn-library-up').classList.toggle('hidden', !folder);
     el('lib-dir').textContent = dir || '';
-    if (!files.length) { box.innerHTML = `<div class="muted small">${T('libEmpty')}</div>`; return; }
+    el('lib-dir').title = dir || '';
+    const folders = el('library-folders');
+    folders.replaceChildren();
+    for (const name of dirs) {
+      const path = folder ? `${folder}/${name}` : name;
+      const button = taskButton(name, () => loadLibrary(path));
+      button.classList.add('library-folder');
+      button.dataset.filename = name;
+      folders.appendChild(button);
+    }
+    el('library-no-matches').classList.add('hidden');
+    if (!files.length && !dirs.length) { box.innerHTML = `<div class="muted small">${T('libEmpty')}</div>`; return; }
     box.innerHTML = '';
     files.forEach((f, i) => {
+      const relativeName = folder ? `${folder}/${f.name}` : f.name;
       const card = document.createElement('div');
       card.className = 'dl-card';
+      card.dataset.filename = f.name;
       card.style.setProperty('--i', i);
       const title = document.createElement('div');
       title.className = 'dl-title';
@@ -1655,7 +1760,7 @@ async function loadLibrary() {
         const spin = document.createElement('div');
         spin.className = 'spin';
         wrap.appendChild(spin);
-        const thumb = backend.thumbUrl ? backend.thumbUrl(f.name) : null;
+        const thumb = backend.thumbUrl ? backend.thumbUrl(relativeName) : null;
         if (thumb) {
           const img = document.createElement('img');
           img.loading = 'lazy';
@@ -1672,7 +1777,7 @@ async function loadLibrary() {
         play.className = 'play';
         play.textContent = '▶';
         wrap.appendChild(play);
-        wrap.onclick = () => openLightbox(f.name, 'video', backend.fileUrl(f.name));
+        wrap.onclick = () => openLightbox(f.name, 'video', backend.fileUrl(relativeName));
         card.appendChild(wrap);
       } else if (isAudio(f.name)) {
         const wrap = document.createElement('div');
@@ -1683,7 +1788,7 @@ async function loadLibrary() {
         play.className = 'play';
         play.textContent = '▶';
         wrap.appendChild(play);
-        wrap.onclick = () => openLightbox(f.name, 'audio', backend.fileUrl(f.name));
+        wrap.onclick = () => openLightbox(f.name, 'audio', backend.fileUrl(relativeName));
         card.appendChild(wrap);
       } else {
         const wrap = document.createElement('div');
@@ -1698,9 +1803,15 @@ async function loadLibrary() {
       meta.children[0].textContent = f.mtime || '';
       meta.children[1].textContent = fmtSize(f.size);
       card.appendChild(meta);
+      if (isVideo(f.name) || isAudio(f.name)) {
+        card.appendChild(taskButton(T('editMedia'), () => openUniversalWithFile(fileInDirectory(dir, f.name))));
+      }
       box.appendChild(card);
     });
-  } catch (e) { box.innerHTML = `<div class="muted small">${T('tErr')}: ${e.message}</div>`; }
+    filterLibrary();
+  } catch (error) {
+    if (request === libraryRequest) box.textContent = error.message;
+  }
 }
 
 /* ================= Lightbox ================= */
@@ -1877,7 +1988,7 @@ async function loadBrowse(path) {
       filesBox.innerHTML = `<div class="muted small">${T('dirEmpty')}</div>`;
     }
   } catch (e) {
-    filesBox.innerHTML = `<div class="muted small">${T('tErr')}: ${e.message}</div>`;
+    filesBox.textContent = `${T('tErr')}: ${e.message}`;
   }
 }
 
@@ -1917,7 +2028,8 @@ function dropFileOf(e) {
   if (!dt) return null;
   if (dt.files && dt.files.length) {
     const f = dt.files[0];
-    if (f.path && f.path.length > 1) return f.path;
+    const path = window.mediacliShell?.pathForFile(f);
+    if (path) return path;
   }
   const uri = (dt.getData && (dt.getData('text/uri-list') || dt.getData('text/plain'))) || '';
   if (uri) {
@@ -2007,13 +2119,20 @@ async function loadHistory() {
         await backend.historyDelete(h, true);
         loadHistory();
       };
+      if (Array.isArray(h.commands) && h.commands.length) {
+        btns.appendChild(taskButton(T('retryTask'), async () => {
+          await backend.retryHistory(i, h);
+          closeHistory();
+          showView('queue');
+        }));
+      }
       btns.appendChild(btnRm);
       btns.appendChild(btnDel);
       row.appendChild(info);
       row.appendChild(btns);
       box.appendChild(row);
     });
-  } catch (e) { box.innerHTML = `<div class="muted small">${T('tErr')}: ${e.message}</div>`; }
+  } catch (e) { box.textContent = `${T('tErr')}: ${e.message}`; }
 }
 
 /* ================= Настройки ================= */
@@ -2021,8 +2140,8 @@ let settingsCache = null;
 
 /* ================= Настройки: вкладки слева ================= */
 function showSetPane(name) {
-  document.querySelectorAll<HTMLElement>('.settab').forEach((b) => b.classList.toggle('active', b.dataset.spane === name));
-  document.querySelectorAll<HTMLElement>('.setpane').forEach((p) => {
+  document.querySelectorAll<HTMLElement>('#settabs .settab').forEach((b) => b.classList.toggle('active', b.dataset.spane === name));
+  document.querySelectorAll<HTMLElement>('#view-settings .setpane').forEach((p) => {
     const show = p.id === `sp-${name}`;
     p.classList.toggle('hidden', !show);
     if (show) {
@@ -2133,6 +2252,7 @@ async function loadSettings() {
     el('set-cookies-file').value = cfg.cookies_file || '';
     el('set-archive-file').value = cfg.archive_file || '';
     el('set-ffmpeg-path').value = cfg.ffmpeg_path || '';
+    el('set-ffprobe-path').value = cfg.ffprobe_path || '';
     el('set-no-mtime').checked = !!cfg.no_mtime;
     el('set-win-names').checked = !!cfg.windows_filenames;
     el('set-archive').checked = !!cfg.use_archive;
@@ -2150,7 +2270,16 @@ async function loadDoctor() {
   box.innerHTML = `<div class="muted small">${T('checking')}</div>`;
   try {
     const st = await backend.status();
-    box.innerHTML = `<div class="muted small">daemon ${st.version}</div>`;
+    const version = document.createElement('div');
+    version.className = 'muted small';
+    version.textContent = `MediaCLI ${st.version}`;
+    box.replaceChildren(version);
+    if (st.queue_error) {
+      const warning = document.createElement('div');
+      warning.className = 'ff-bad';
+      warning.textContent = st.queue_error;
+      box.appendChild(warning);
+    }
     st.dependencies.forEach((d, i) => {
       const row = document.createElement('div');
       row.className = 'hrow' + ((!d.available && d.required) ? ' failed' : '');
@@ -2160,17 +2289,17 @@ async function loadDoctor() {
       b.textContent = d.name;
       const tag = document.createElement('span');
       tag.className = 'muted small';
-      tag.textContent = ' ' + (d.required ? 'required' : 'optional');
+      tag.textContent = ' · ' + T(d.required ? 'requiredTool' : 'optionalTool');
       left.appendChild(b);
       left.appendChild(tag);
       const right = document.createElement('div');
       right.className = 'muted small';
-      right.textContent = (d.available ? 'FOUND' : 'MISSING') + (d.path ? ` (${d.path})` : '');
+      right.textContent = T(d.available ? 'toolFound' : 'toolMissing') + (d.path ? ` (${d.path})` : '');
       row.appendChild(left);
       row.appendChild(right);
       box.appendChild(row);
     });
-  } catch (e) { box.innerHTML = `<div class="muted small">${T('tErr')}: ${e.message}</div>`; }
+  } catch (e) { box.textContent = `${T('tErr')}: ${e.message}`; }
 }
 
 /* ================= Горячие клавиши ================= */
@@ -2571,6 +2700,8 @@ const PALETTE = [
   { id: 'go-library', ru: 'Видео', en: 'Library', keys: 'library video видео файлы', run: () => showView('library') },
   { id: 'go-convert', ru: 'Конвертация', en: 'Convert', keys: 'convert конвертация ffmpeg', run: () => showView('convert') },
   { id: 'go-settings', ru: 'Настройки', en: 'Settings', keys: 'settings настройки config', run: () => showView('settings') },
+  { id: 'go-queue', ru: 'Очередь задач', en: 'Task queue', keys: 'queue задачи очередь', run: () => showView('queue') },
+  { id: 'go-workspace', ru: 'Редактор', en: 'Editor', keys: 'editor workspace обработка alt 3', run: () => showView('workspace') },
   { id: 'go-doctor', ru: 'Система', en: 'System', keys: 'doctor system система зависимости', run: () => showView('doctor') },
   { id: 'go-presets', ru: 'Пресеты загрузок', en: 'Download presets', keys: 'presets пресеты ctrl shift i', run: () => showView('presets') },
   { id: 'history', ru: 'История операций', en: 'Operation history', keys: 'history история shift h', run: () => { if (el('history-drawer').classList.contains('hidden')) openHistory(); else closeHistory(); } },
@@ -2713,6 +2844,7 @@ function getSlotMin() {
 
 /* ================= Init ================= */
 async function init() {
+  initDesktop();
   buildSwatches();
   cselectInit('preset');
   cselectInit('quality');
@@ -2798,19 +2930,31 @@ async function init() {
   // Главная: топбар.
   el('btn-dl-start').onclick = () => { void startDownload(); };
   el('url').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') void startDownload();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      void startDownload();
+    }
   });
   el('btn-dl-settings').onclick = () => {
     const p = el('dlpanel');
     const willShow = p.classList.contains('hidden');
     p.classList.toggle('hidden');
+    el('btn-dl-settings').setAttribute('aria-expanded', String(willShow));
     if (willShow) void loadVideoPresets();
   };
   el('btn-dl-save-preset').onclick = () => { void saveCurrentDlAsPreset(); };
   const dlAudioChk = el('dl-audio-only');
   if (dlAudioChk) dlAudioChk.addEventListener('change', () => { syncDlAudioMode(); });
 
-  setupDrop(el('view-home'), openUniversalWithFile, el('home-empty'));
+  setupDrop(el('view-home'), (source) => {
+    if (/^https?:\/\//i.test(source)) {
+      const input = el('url');
+      input.value = [input.value.trim(), source].filter(Boolean).join('\n');
+      input.focus();
+    } else {
+      openUniversalWithFile(source);
+    }
+  }, el('home-empty'));
   setupDrop(el('conv-drop'), (p) => setConvertInput(p));
   wsInit();
 
@@ -2845,7 +2989,8 @@ async function init() {
   };
 
   // Библиотека.
-  el('btn-library-refresh').onclick = loadLibrary;
+  el('btn-library-refresh').onclick = () => loadLibrary();
+  el('btn-library-up').onclick = () => loadLibrary(libraryFolder.split('/').slice(0, -1).join('/'));
 
   // Конвертация.
   el('btn-browse-up').onclick = async () => {
@@ -2954,6 +3099,7 @@ async function init() {
     if (!confirm(T('confirmReset'))) return;
     try {
       settingsCache = await backend.resetConfig();
+      setSquareCorners(false);
       if (settingsCache.language && I18N[settingsCache.language]) state.lang = settingsCache.language;
       if (settingsCache.accent_color && hexToRgb(settingsCache.accent_color)) state.accent = settingsCache.accent_color;
       applyI18n();
@@ -2996,6 +3142,7 @@ async function init() {
       no_mtime: el('set-no-mtime').checked,
       windows_filenames: el('set-win-names').checked,
       ffmpeg_path: el('set-ffmpeg-path').value.trim(),
+      ffprobe_path: el('set-ffprobe-path').value.trim(),
       show_home_logo: el('set-show-logo').checked,
       accent_color: state.accent,
     };
@@ -3013,6 +3160,7 @@ async function init() {
 
 // ================= Workspace — Pipeline Builder =================
 let wsInput = '';
+let wsOpenRequest = 0;
 let wsOutput = '';
 let wsOps = [];
 let wsInspectData = null;
@@ -3046,13 +3194,27 @@ function wsTime(seconds) {
   const m = Math.floor((s % 3600) / 60);
   return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${(s % 60).toFixed(2).padStart(5,'0')}`;
 }
-async function wsOpenFile(path) {
+async function wsOpenFile(path, project?: MediaPipeline) {
   const candidate = String(path || '').trim();
-  if (!candidate) { toast('Укажите путь к файлу', true); return; }
+  if (!candidate) { toast(T('pickFileFirst'), true); return; }
+  const request = ++wsOpenRequest;
   try {
     const info = await backend.probe(candidate);
+    if (request !== wsOpenRequest) return false;
     if (!(info.streams || []).some(s => s.codec_type === 'video' || s.codec_type === 'audio')) throw new Error('Нет видео или аудио дорожки');
-    if (wsInput && wsInput !== candidate) wsOps = [];
+    if (wsInput !== candidate || project) {
+      if (wsInput || project) wsOps = project?.operations ?? [];
+      wsExtraInputs = project?.inputs.slice(1) ?? [];
+      wsProjectOutput = project?.output ?? null;
+      wsProjectIdentity = { id: project?.id, name: project?.name };
+      el('ws-overwrite').checked = !!project?.output.overwrite;
+      el('ws-output').value = project?.output.path || '';
+      el('ws-size').value = project?.output.target_megabytes || '';
+      el('ws-two-pass').checked = project ? !!project.output.two_pass : true;
+      el('ws-cmd-preview').classList.add('hidden');
+      el('waveform-plot').replaceChildren();
+      el('waveform-plot').classList.add('hidden');
+    }
     wsInput = candidate;
     wsInspectData = info;
     wsDuration = Number(info.format?.duration_sec || info.format?.duration || 0);
@@ -3062,8 +3224,9 @@ async function wsOpenFile(path) {
     el('ws-cut-end-range').value = '1000';
     el('ws-change-path').value = candidate;
     wsRenderOps();
-    wsProbeSelected();
-  } catch (e) { toast(`Не удалось открыть файл: ${e.message}`, true); }
+    void wsProbeSelected(info);
+    return true;
+  } catch (e) { toast(`${T('cannotOpenFile')} ${e.message}`, true); return false; }
 }
 
 const wsOpTypes = [
@@ -3089,13 +3252,16 @@ const wsTagCatalog = [
   {type:'subtitle', icon:'💬', ru:'Субтитры', en:'Subtitles', descRu:'Встроить или наложить субтитры', descEn:'Embed or burn subtitles'},
   {type:'metadata', icon:'🏷️', ru:'Данные файла', en:'Metadata', descRu:'Заголовок и исполнитель', descEn:'Title and artist'},
   {type:'scale', icon:'↔️', ru:'Размер', en:'Resize', descRu:'Изменить разрешение', descEn:'Change resolution'},
+  {type:'concat', icon:'⊕', ru:'Склейка', en:'Join files', descRu:'Объединить несколько файлов по порядку', descEn:'Join several files in order'},
+  {type:'demux', icon:'↗', ru:'Извлечь дорожку', en:'Extract stream', descRu:'Сохранить дорожку в отдельный файл', descEn:'Save one stream as a separate file'},
+  {type:'stabilize', icon:'⊞', ru:'Стабилизация', en:'Stabilise', descRu:'Уменьшить дрожание камеры', descEn:'Reduce camera shake'},
   {type:'fps', icon:'⏱️', ru:'Частота кадров', en:'Frame rate', descRu:'Изменить FPS', descEn:'Change FPS'},
 ];
 const wsTagLabel = tag => state.lang === 'ru' ? tag.ru : tag.en;
 let wsModalType = '';
 let wsModalEditing = -1;
 
-function wsTagFields(type, config = {}) {
+function wsTagFields(type, config: Record<string, any> = {}) {
   const field = (key: string, ru: string, en: string, kind='text', value: string | number | boolean = '', options: string[][] = []) => ({key, label:L2(ru,en), kind, value:config[key] ?? value, options});
   switch(type) {
     case 'trim': return [field('start','Начало','Start','text','00:00:00'),field('end','Конец','End','text',wsDuration ? wsTime(wsDuration) : ''),field('mode','Точность','Accuracy','select','reencode',[['reencode',L2('Точно: перекодировать','Accurate: re-encode')],['copy',L2('Быстро: по ключевым кадрам','Fast: keyframes')]])];
@@ -3107,6 +3273,20 @@ function wsTagFields(type, config = {}) {
     case 'subtitle': return [field('input','Путь к субтитрам','Subtitle file path','text',''),field('mode','Режим','Mode','select','burn',[['burn',L2('Наложить на видео','Burn into video')],['embed',L2('Встроить дорожкой','Embed as track')]])];
     case 'metadata': return [field('title','Название','Title'),field('artist','Исполнитель','Artist')];
     case 'scale': return [field('width','Ширина','Width','number',1280),field('height','Высота','Height','number',720)];
+    case 'concat': return [
+      field('inputs', 'Пути по порядку, один на строку', 'Paths in order, one per line', 'textarea', (config.inputs ?? [wsInput, ...wsExtraInputs]).filter(Boolean).join('\n')),
+      field('mode', 'Режим', 'Mode', 'select', 'filter', [['filter', L2('С перекодированием', 'Re-encode')], ['demuxer', L2('Без перекодирования', 'Stream copy')]]),
+    ].map((item) => item.key === 'inputs' ? { ...item, value: Array.isArray(item.value) ? item.value.join('\n') : item.value } : item);
+    case 'demux': return [
+      field('stream_type', 'Тип дорожки', 'Stream type', 'select', 'audio', [['audio', L2('Аудио', 'Audio')], ['video', L2('Видео', 'Video')], ['subtitle', L2('Субтитры', 'Subtitles')]]),
+      field('stream_index', 'Номер среди дорожек этого типа (с нуля)', 'Index within stream type (zero based)', 'number', 0),
+      field('codec', 'Кодек FFmpeg', 'FFmpeg codec', 'text', 'copy'),
+      field('output_ext', 'Расширение файла (по желанию)', 'File extension (optional)'),
+    ];
+    case 'stabilize': return [
+      field('shakiness', 'Сила дрожания (1–10)', 'Shakiness (1–10)', 'number', 5),
+      field('accuracy', 'Точность (1–15)', 'Accuracy (1–15)', 'number', 15),
+    ];
     case 'fps': return [field('fps','Кадров в секунду','Frames per second','number',30)];
     default: return [];
   }
@@ -3127,24 +3307,26 @@ function wsOpenTagModal(type, editing = -1) {
   for (const f of wsTagFields(type, values)) {
     const label=document.createElement('label');
     const caption=document.createElement('span'); caption.textContent=f.label;
-    const input: any = document.createElement(f.kind==='select' ? 'select' : 'input');
+    const elementName = f.kind === 'select' || f.kind === 'textarea' ? f.kind : 'input';
+    const input: any = document.createElement(elementName);
     input.id=`ws-modal-${f.key}`;
     if (f.kind==='select') {
       f.options.forEach(([value,text])=>{ const option=document.createElement('option'); option.value=value; option.textContent=text; input.appendChild(option); });
       input.value=String(f.value);
     } else if (f.kind==='check') { input.type='checkbox'; input.checked=!!f.value; label.className='ws-check'; }
+    else if (f.kind === 'textarea') { input.rows = 5; input.value = String(f.value); }
     else { input.type=f.kind; input.value=String(f.value); if (f.kind==='number') input.step='any'; }
     label.append(caption,input); box.appendChild(label);
   }
   el('btn-ws-tag-add').textContent = editing >= 0 ? L2('Сохранить','Save') : T('wsAdd');
   el('ws-tag-modal').classList.remove('hidden');
-  box.querySelector('input, select')?.focus();
+  box.querySelector('input, select, textarea')?.focus();
 }
 function wsCloseTagModal() { el('ws-tag-modal').classList.add('hidden'); wsModalType=''; wsModalEditing=-1; }
 function wsSaveTagModal() {
   const type=wsModalType;
   const get=key=>el(`ws-modal-${key}`);
-  const cfg: Record<string, any> = {};
+  const cfg: Record<string, any> = { ...wsOps[wsModalEditing]?.config };
   for (const field of wsTagFields(type)) cfg[field.key]=field.kind==='check' ? get(field.key).checked : get(field.key).value.trim();
   if (type==='trim') {
     const start=cfg.start ? wsSeconds(cfg.start) : 0, end=cfg.end ? wsSeconds(cfg.end) : wsDuration;
@@ -3169,6 +3351,23 @@ function wsSaveTagModal() {
   if (type==='filter' && !cfg.vf && !cfg.af) { toast(L2('Укажите фильтр','Enter a filter'),true); return; }
   if (type==='scale') { cfg.width=Number(cfg.width); cfg.height=Number(cfg.height); cfg.algo='lanczos'; if (!Number.isInteger(cfg.width) || !Number.isInteger(cfg.height) || cfg.width<2 || cfg.height<2) { toast(L2('Неверный размер','Invalid size'),true); return; } }
   if (type==='fps') { if (!Number.isFinite(Number(cfg.fps)) || Number(cfg.fps)<=0 || Number(cfg.fps)>240) { toast('FPS: 1–240',true); return; } }
+  if (type === 'concat') {
+    cfg.inputs = linesOf(cfg.inputs);
+    if (cfg.inputs.length < 2) { toast(L2('Выберите хотя бы два файла', 'Choose at least two files'), true); return; }
+  }
+  if (type === 'demux') {
+    cfg.stream_index = Number(cfg.stream_index);
+    if (!Number.isInteger(cfg.stream_index) || cfg.stream_index < 0) { toast(L2('Неверный номер дорожки', 'Invalid stream index'), true); return; }
+  }
+  if (type === 'stabilize') {
+    cfg.shakiness = Number(cfg.shakiness);
+    cfg.accuracy = Number(cfg.accuracy);
+    if (!Number.isInteger(cfg.shakiness) || cfg.shakiness < 1 || cfg.shakiness > 10 ||
+        !Number.isInteger(cfg.accuracy) || cfg.accuracy < 1 || cfg.accuracy > 15) {
+      toast(L2('Проверьте силу дрожания и точность', 'Check shakiness and accuracy'), true);
+      return;
+    }
+  }
   const op={type,config:cfg};
   if (wsModalEditing>=0) wsOps[wsModalEditing]=op;
   else if (type==='trim' || type==='aspect') { wsOps=wsOps.filter(x=>x.type!==type); if (type==='trim') wsOps.unshift(op); else wsOps.push(op); }
@@ -3209,13 +3408,13 @@ function wsRenderOps() {
     else summary.textContent=Object.values(op.config).filter(x=>typeof x==='string').join(' · ').slice(0,48);
     chip.append(icon,name,summary);
     chip.title=L2('Нажмите для настройки · правая кнопка удаляет','Click to edit · right-click removes');
-    chip.onclick=()=>wsOpenTagModal(op.type,idx);
+    chip.onclick=()=>tag ? wsOpenTagModal(op.type,idx) : el('btn-editor-json').click();
     chip.oncontextmenu=e=>{ e.preventDefault(); wsOps.splice(idx,1); wsRenderOps(); };
     box.appendChild(chip);
   });
   const inp = el('ws-pipeline-input');
   if (inp) {
-    const full = wsInput || '';
+    const full = [wsInput, ...wsExtraInputs].filter(Boolean).join('\n');
     inp.textContent = full || T('wsNoFile');
     inp.title = full;
     // also show full path in tooltip to avoid basename-only confusion
@@ -3255,10 +3454,12 @@ async function wsLoadBrowse(path) {
   } catch(e){ toast(e.message,true); }
 }
 
-async function wsProbeSelected() {
-  if (!wsInput) return;
+async function wsProbeSelected(initialInfo = null) {
+  const input = wsInput;
+  if (!input) return;
   try {
-    const info = await backend.probe(wsInput);
+    const info = initialInfo || await backend.probe(input);
+    if (input !== wsInput) return;
     wsInspectData = info;
     wsRenderInspector('streams');
     // preview info + video/audio preview (right independent)
@@ -3314,15 +3515,28 @@ function wsRenderInspector(tab) {
   if (full) full.textContent = txt;
 }
 
-function wsBuildPayload() {
-  if (!wsInput) { toast('Pick input file first',true); return null; }
-  if (!wsOps.length) { toast('Добавьте хотя бы одно действие', true); return null; }
-  const ops = wsOps.map(o=>({ type:o.type, config:o.config }));
-  return { inputs:[wsInput], operations:ops, output:{ path:(el('ws-output')?.value.trim() || ''), overwrite:false }, name:'workspace-pipeline' };
+function wsBuildPayload(input = wsInput, includeAdditionalInputs = true): MediaPipeline | null {
+  if (!input) { toast(T('pickFileFirst'), true); return null; }
+  if (!wsOps.length && !Number(el('ws-size').value)) { toast(T('chooseEditorAction'), true); return null; }
+  const sizeControl: HTMLInputElement = el('ws-size');
+  if (!sizeControl.validity.valid) { sizeControl.reportValidity(); return null; }
+  return {
+    inputs: includeAdditionalInputs ? [input, ...wsExtraInputs] : [input],
+    operations: wsOps.map((op) => ({ type: op.type, config: op.config })),
+    output: {
+      ...wsProjectOutput,
+      path: el('ws-output').value.trim(),
+      overwrite: el('ws-overwrite').checked,
+      target_megabytes: Number(sizeControl.value),
+      two_pass: el('ws-two-pass').checked,
+    },
+    id: wsProjectIdentity.id,
+    name: wsProjectIdentity.name || 'workspace-pipeline',
+  };
 }
 
 async function wsShowCommand() {
-  const payload: ReturnType<typeof wsBuildPayload> & { start?: string; duration?: string } = wsBuildPayload(); if(!payload) return;
+  const payload = wsBuildPayload(); if (!payload) return;
   try {
     const res = await backend.pipelineDryRun(payload);
     const pre = el('ws-cmd-preview');
@@ -3332,11 +3546,11 @@ async function wsShowCommand() {
 }
 
 async function wsRun() {
-  const payload: ReturnType<typeof wsBuildPayload> & { start?: string; duration?: string } = wsBuildPayload(); if(!payload) return;
+  const payload = wsBuildPayload(); if (!payload) return;
   try {
     const res = await backend.pipelineRun(payload);
     (res.task_ids || []).forEach(id => wsTaskIds.add(id));
-    toast(`Экспорт запущен: ${res.target || ''}`);
+    toast(T('exportStarted'));
     void wsRefreshQueue();
   } catch(e){ toast(e.message,true); }
 }
@@ -3381,53 +3595,13 @@ function wsInit() {
     el(rangeId).oninput = e => { if (wsDuration > 0) el(fieldId).value = wsTime(wsDuration * Number(e.target.value) / 1000); };
     el(fieldId).onchange = e => { const n=wsSeconds(e.target.value); if (wsDuration > 0 && Number.isFinite(n)) el(rangeId).value = String(Math.max(0,Math.min(1000,Math.round(n/wsDuration*1000)))); };
   }
-  el('btn-ws-add').onclick = async ()=>{
-    const t = cselectGet('ws-add-op');
-    let cfg: Record<string, any> = {};
-    // simple prompts per type
-    if (t==='transcode') {
-      const v = prompt('VCodec (libx264/libx265/copy):','libx264');
-      if (v===null) return; cfg.vcodec=v||'libx264';
-      const crf = prompt('CRF (empty=none):','18'); if(crf!==null) cfg.crf=crf;
-      cfg.container='mp4';
-    } else if (t==='aspect') {
-      const ratio = prompt('Ratio W:H (e.g. 9:16):','9:16'); if(!ratio) return;
-      const [w,h] = ratio.split(':').map(Number);
-      const mode = prompt('Mode (crop/letterbox/blur/stretch):','crop')||'crop';
-      cfg = { ratio_w:w, ratio_h:h, mode, size_preset:'1080p' };
-    } else if (t==='trim') {
-      const s = prompt('Start (e.g. 00:00:05):','00:00:00')||''; const e = prompt('End (e.g. 00:00:10):','')||'';
-      cfg = { start:s, end:e, mode:'reencode' };
-    } else if (t==='mux') {
-      const extra = prompt('Extra input path (audio):',''); if(!extra) return; cfg = { extra_inputs:[extra], shortest:true };
-    } else if (t==='audio') {
-      const vol = prompt('Volume (1.0 original):','1.0'); cfg = { volume: vol? parseFloat(vol): undefined };
-    } else if (t==='filter') {
-      const vf = prompt('VF (e.g. eq=brightness=0.1):',''); cfg = { vf: vf||'' };
-    } else if (t==='subtitle') {
-      const inp = prompt('Subtitle file path:',''); if(!inp) return; cfg = { mode:'burn', input:inp };
-    } else if (t==='metadata') {
-      const title = prompt('Title:',''); cfg = { title: title||'' };
-    } else if (t==='scale') {
-      const w = prompt('Width:','1280')||'0'; const h = prompt('Height:','0')||'0'; cfg = { width:parseInt(w), height:parseInt(h), algo:'lanczos' };
-    } else if (t==='fps') {
-      const fps = prompt('FPS:','30')||'30'; cfg = { fps };
-    }
-    wsOps.push({ type:t, config:cfg });
-    wsRenderOps();
-  };
+  el('btn-ws-add').onclick = () => wsOpenTagModal(cselectGet('ws-add-op'));
   el('btn-ws-show-cmd').onclick = wsShowCommand;
   el('btn-ws-run').onclick = wsRun;
-  el('btn-ws-save-preset').onclick = async ()=>{
-    const name = prompt('Preset name:','My Pipeline'); if(!name) return;
-    const payload = { name, description:'', operations: wsOps.map(o=>({type:o.type, config:o.config})) };
-    try { await backend.saveMediaPreset(payload); toast('Preset saved'); } catch(e){ toast(e.message,true); }
-  };
   el('btn-ws-preview').onclick = async ()=>{
-    const payload: ReturnType<typeof wsBuildPayload> & { start?: string; duration?: string } = wsBuildPayload(); if(!payload) return;
-    payload.start='0'; payload.duration='5';
+    const payload = wsBuildPayload(); if (!payload) return;
     try {
-      const res = await backend.pipelinePreview(payload);
+      const res = await backend.pipelinePreview({ ...payload, duration: 5 });
       const isVideo = wsInspectData?.streams?.some(s=>s.codec_type==='video');
       const player = el(isVideo ? 'ws-video' : 'ws-audio');
       const other = el(isVideo ? 'ws-audio' : 'ws-video');
@@ -3444,7 +3618,7 @@ function wsInit() {
   setInterval(() => {
     if (!el('view-workspace').classList.contains('hidden') && wsTaskIds.size) void wsRefreshQueue();
   }, 3000);
-  el('btn-ws-probe').onclick = wsProbeSelected;
+  el('btn-ws-probe').onclick = () => { void wsProbeSelected(); };
   el('btn-ws-refresh').onclick = ()=>wsLoadBrowse('');
   document.querySelectorAll<HTMLElement>('.ws-ins-tab').forEach(b=>b.onclick=()=>wsRenderInspector(b.dataset.tab));
   el('btn-ws-copy-ffprobe').onclick = ()=>{
@@ -3541,8 +3715,6 @@ function wsInit() {
       }
     };
   });
-  const expBtn = el('btn-ws-export');
-  if (expBtn) expBtn.onclick = ()=>{ wsRun(); };
 }
 // helper for sidebar quick add
 function wsQuickAdd(type){

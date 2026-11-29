@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022", "module": "None", "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "strict": false, "noEmitOnError": true, "skipLibCheck": true,
-    "types": [], "outDir": "../compiled/renderer"
+    "types": [], "rootDir": "..", "outDir": "../compiled"
   },
-  "include": ["app.ts", "globals.d.ts"]
+  "include": ["app.ts", "desktop.ts", "globals.d.ts"]
 }

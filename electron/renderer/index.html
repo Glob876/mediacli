@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MediaGUI</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:*; img-src 'self' data: http://127.0.0.1:*; media-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>MediaGUI 2.0</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -42,20 +43,58 @@
     </defs>
   </svg>
 
-  <main>
+  <aside class="app-sidebar">
+    <div class="app-brand"><span class="app-mark"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg></span><strong>MediaGUI</strong><span class="app-version">2.0</span></div>
+    <nav class="app-nav" data-i18n-aria="navigation">
+      <button class="nav-button" data-view="home" aria-current="page"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg><span data-i18n="slotsTitle">Загрузки</span></button>
+      <button class="nav-button" data-view="queue"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg><span data-i18n="taskQueue">Очередь</span></button>
+      <button class="nav-button" data-view="library"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span data-i18n="libraryTitle">Библиотека</span></button>
+      <button class="nav-button" data-view="workspace"><svg class="ic" aria-hidden="true"><use href="#i-convert"/></svg><span data-i18n="editorTitle">Редактор</span></button>
+      <button class="nav-button" data-view="convert"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="convertTitle">Конвертация</span></button>
+      <button class="nav-button" data-view="presets"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span data-i18n="presetsTitle">Пресеты загрузок</span></button>
+      <button class="nav-button" id="nav-history"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg><span data-i18n="historyNav">История</span></button>
+    </nav>
+    <div class="app-nav app-nav-bottom">
+      <button class="nav-button" data-view="doctor"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg><span data-i18n="systemTitle">Система</span></button>
+      <button class="nav-button" data-view="settings"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg><span data-i18n="settingsTitle">Настройки</span></button>
+    </div>
+  </aside>
+
+  <main class="app-main">
+    <header class="app-header">
+      <h1 id="page-title">Загрузки</h1>
+      <button class="btn app-command" id="nav-commands"><span data-i18n="paletteTitle">Команды</span><kbd>Shift + P</kbd></button>
+    </header>
     <!-- ГЛАВНАЯ -->
     <section id="view-home" class="view">
-      <header class="topbar ghost">
-        <input id="url" type="text" data-i18n-ph="urlPh" placeholder="Вставьте ссылку (YouTube, VK, Twitch…) и нажмите Enter…" spellcheck="false" />
-        <button id="btn-dl-settings" class="btn icon" data-i18n-title="dlSettings" title="Настройки загрузки (пресеты)">
+      <div class="download-composer card">
+        <label for="url" class="composer-label" data-i18n="downloadLinks">Ссылки для загрузки</label>
+        <div class="topbar">
+        <textarea id="url" rows="2" data-i18n-ph="downloadLinksHint" placeholder="Вставьте одну или несколько ссылок" spellcheck="false"></textarea>
+        <button id="btn-paste-links" class="btn" data-i18n="pasteLinks">Вставить</button>
+        <button id="btn-dl-settings" class="btn icon" aria-controls="dlpanel" aria-expanded="false" data-i18n-aria="dlSettings" data-i18n-title="dlSettings" title="Настройки загрузки (пресеты)">
           <svg class="ic"><use href="#i-gear"/></svg>
         </button>
         <button id="btn-dl-start" class="btn primary">
           <svg class="ic"><use href="#i-arrow"/></svg><span data-i18n="download">Скачать</span>
         </button>
-      </header>
+        </div>
+        <div class="composer-options">
+          <label class="row"><input id="dl-playlist" type="checkbox" /><span data-i18n="wholePlaylist">Скачать плейлист целиком</span></label>
+          <label class="row"><span data-i18n="downloadMode">Скачать</span><select id="dl-kind">
+            <option value="media" data-i18n="downloadMedia">По пресету</option>
+            <option value="audio" data-i18n="downloadAudio">Только аудио</option>
+            <option value="png" data-i18n="downloadCoverPng">Обложка PNG</option>
+            <option value="jpg" data-i18n="downloadCoverJpg">Обложка JPG</option>
+            <option value="webp" data-i18n="downloadCoverWebp">Обложка WebP</option>
+          </select></label>
+        </div>
+      </div>
 
       <section id="dlpanel" class="card hidden">
+        <label><span data-i18n="destinationOverride">Папка для этой загрузки</span>
+          <span class="row"><input id="dl-output-dir" type="text" data-i18n-ph="defaultDestination" placeholder="Папка из настроек" /><button id="btn-dl-folder" class="btn" data-i18n="chooseFolder">Выбрать папку</button></span>
+        </label>
         <label><span data-i18n="dlSavedPreset">Сохранённый пресет:</span>
           <div class="cselect" id="dl-saved-preset"></div>
         </label>
@@ -102,6 +141,10 @@
         <label><input id="emb-meta" type="checkbox" checked /> <span data-i18n="dlMeta">Встраивать метаданные</span></label>
         <label><input id="emb-thumb" type="checkbox" checked /> <span data-i18n="dlThumb">Встраивать обложку (поиск миниатюр + перезапись файла)</span></label>
       </div>
+        <details class="export-options">
+          <summary data-i18n="downloadOverrides">Дополнительные параметры (JSON)</summary>
+          <label><span data-i18n="downloadOverridesHint">Поля MediaCLI для текущей загрузки</span><textarea id="dl-overrides" rows="3" spellcheck="false" placeholder='{"auto_subs":true,"sub_langs":"ru,en"}'></textarea></label>
+        </details>
         <div class="row" style="justify-content:flex-start;margin-top:6px">
           <button id="btn-dl-save-preset" class="btn small" data-i18n="dlSavePreset">Сохранить как пресет…</button>
         </div>
@@ -109,37 +152,70 @@
 
       <!-- Пустое состояние: логотип и пара подсказок -->
       <div id="home-empty">
-        <img class="brand-logo" src="assets/logo.png" alt="MediaGUI" onerror="this.outerHTML='<div class=&quot;brand&quot;>MediaGUI</div>'" />
-        <div class="hint" data-i18n="brandHint1">Вставьте ссылку выше и нажмите Enter — начнётся загрузка</div>
-        <div class="hint" data-i18n="brandHint2">Перетащите файл в окно — откроется конвертация</div>
+        <img class="brand-logo" src="assets/logo.png" alt="MediaGUI" />
+        <h2 data-i18n="noDownloads">Загрузок пока нет</h2>
+        <div class="hint" data-i18n="downloadEmptyHint">Добавьте ссылки выше или перетащите медиафайл в окно редактора.</div>
       </div>
 
       <!-- Слоты загрузок (заменяют бренд с подсказками) -->
       <div id="slots-wrap" class="hidden">
         <div class="slots-head">
-          <span class="slots-title" data-i18n="slotsTitle">Загрузки</span>
-          <span class="muted small slots-size-hint" data-i18n="slotSizeHint">Ctrl + колесо — размер слотов</span>
+          <span id="download-count" class="muted"></span>
+          <label class="visually-hidden" for="download-filter" data-i18n="taskFilter">Фильтр по статусу</label>
+          <select id="download-filter">
+            <option value="all" data-i18n="allTasks">Все</option>
+            <option value="active" data-i18n="activeTasks">В работе</option>
+            <option value="done" data-i18n="finishedTasks">Готовые</option>
+            <option value="issues" data-i18n="problemTasks">С ошибками и отменённые</option>
+          </select>
           <span class="spacer"></span>
           <button id="btn-group" class="btn small hidden"></button>
           <button id="btn-clear-done" class="btn small" data-i18n="clearDone">Очистить завершённые</button>
         </div>
         <div id="groups"></div>
         <div id="slots" class="cards"></div>
+        <p id="downloads-no-matches" class="muted empty-panel hidden" data-i18n="noMatches">Ничего не найдено</p>
       </div>
+    </section>
+
+    <section id="view-queue" class="view hidden">
+      <div class="collection-toolbar">
+        <label class="visually-hidden" for="queue-filter" data-i18n="taskFilter">Фильтр по статусу</label>
+        <select id="queue-filter">
+          <option value="all" data-i18n="allTasks">Все</option>
+          <option value="active" data-i18n="activeTasks">В работе</option>
+          <option value="done" data-i18n="finishedTasks">Готовые</option>
+          <option value="issues" data-i18n="problemTasks">С ошибками и отменённые</option>
+        </select>
+        <span class="spacer"></span>
+        <button id="btn-queue-refresh" class="btn" data-i18n="refresh">Обновить</button>
+      </div>
+      <div id="queue-list" class="queue-list"></div>
     </section>
 
     <!-- ВИДЕО -->
     <section id="view-library" class="view hidden">
-      <div class="row bar">
-        <span class="muted small" id="lib-dir"></span>
+      <div class="collection-toolbar">
+        <button id="btn-library-up" class="btn small hidden" data-i18n="parentFolder">На уровень выше</button>
+        <input id="library-search" type="search" data-i18n-ph="searchLibrary" data-i18n-aria="searchLibrary" placeholder="Поиск по имени файла" />
         <span class="spacer"></span>
+        <span class="muted small" id="lib-dir"></span>
         <button id="btn-library-refresh" class="btn small" data-i18n="refresh">Обновить</button>
       </div>
+      <div id="library-folders" class="library-folders"></div>
       <div id="library" class="cards thumbs"></div>
+      <p id="library-no-matches" class="muted empty-panel hidden" data-i18n="noMatches">Ничего не найдено</p>
     </section>
 
     <!-- Универсальный редактор (Alt+3) -->
     <section id="view-workspace" class="view hidden">
+      <div class="collection-toolbar editor-toolbar">
+        <button id="btn-ws-file-picker" class="btn" data-i18n="openMedia">Открыть медиафайлы</button>
+        <button id="btn-ws-import" class="btn" data-i18n="importProject">Открыть проект</button>
+        <button id="btn-ws-save-project" class="btn" data-i18n="saveProject">Сохранить проект</button>
+        <button id="btn-ws-batch" class="btn" data-i18n="batchTitle">Пакетный экспорт</button>
+        <input id="ws-project-file" type="file" accept=".json,application/json" hidden />
+      </div>
       <div id="ws-empty" class="card" style="text-align:center;padding:32px 16px;border:1px dashed var(--lime)">
         <div style="font-size:15px;color:var(--fg);opacity:.9" data-i18n="wsEmptyTitle">Универсальный редактор</div>
         <div class="muted small" style="margin-top:8px" data-i18n="wsEmptyHint">Перетащите медиафайл или укажите путь к нему.</div>
@@ -157,17 +233,22 @@
           <button class="btn small ws-nav" data-ws="meta" data-i18n="wsNavMeta">Метаданные</button>
           </div></details>
           <button class="btn small ws-nav" data-ws="inspector" data-i18n="wsNavInspector">Инспектор</button>
-          <div style="flex:1"></div>
-          <button id="btn-ws-export" class="btn primary" style="justify-content:center" data-i18n="wsExport">ЭКСПОРТ</button>
-          <div class="muted small" style="text-align:center;opacity:.6">Alt+3</div>
         </nav>
         <div class="ws-center">
           <div class="card ws-selected">
             <b data-i18n="wsSelectedTitle">Выбранные действия</b>
             <p class="muted small" data-i18n="wsSelectedHint">Перетащите тег справа сюда или нажмите на него. Правая кнопка по выбранному тегу удаляет его.</p>
             <div id="ws-ops" class="ws-tag-drop" tabindex="0"><span class="muted" data-i18n="wsDropHint">Перетащите сюда действие →</span></div>
-            <div class="row ws-export-row"><button id="btn-ws-show-cmd" class="btn small" data-i18n="wsShowCommand">Показать команду</button><button id="btn-ws-save-preset" class="btn small" data-i18n="wsSavePreset">Сохранить набор</button><span class="spacer"></span><button id="btn-ws-run" class="btn primary" data-i18n="wsExport">Экспорт</button></div>
+            <div class="row ws-export-row"><button id="btn-ws-show-cmd" class="btn small" data-i18n="wsShowCommand">Показать команду</button><button id="btn-ws-save-preset" class="btn small" data-i18n="actionPresets">Наборы действий</button><button id="btn-editor-json" class="btn small" data-i18n="editJson">Править JSON</button><span class="spacer"></span><button id="btn-ws-run" class="btn primary" data-i18n="wsExport">Экспорт</button></div>
             <label><span data-i18n="convOutput">Выходной файл (необязательно):</span><input id="ws-output" type="text" placeholder="auto" /></label>
+            <details class="export-options">
+              <summary data-i18n="exportOptions">Параметры вывода</summary>
+              <div class="row">
+                <label><span data-i18n="targetSize">Целевой размер, МБ</span><input id="ws-size" type="number" min="0" step="any" /></label>
+                <label class="row"><input id="ws-two-pass" type="checkbox" checked /><span data-i18n="twoPass">Два прохода</span></label>
+              </div>
+              <label class="row"><input id="ws-overwrite" type="checkbox" /><span data-i18n="overwriteResult">Перезаписать существующий результат</span></label>
+            </details>
             <pre id="ws-cmd-preview" class="slot-log hidden" style="margin-top:6px"></pre>
             <div id="ws-pipeline-input" class="muted small"></div>
             <div class="hidden"><div class="cselect" id="ws-add-op"></div><button id="btn-ws-add"></button></div>
@@ -219,6 +300,16 @@
               <div class="row" style="margin-top:6px"><button id="btn-ws-set-start" class="btn small" data-i18n="wsSetStart">Начало = позиция плеера</button><button id="btn-ws-set-end" class="btn small" data-i18n="wsSetEnd">Конец = позиция плеера</button></div>
               <div class="row" style="margin-top:6px"><label><input id="ws-cut-copy" type="checkbox" /> <span data-i18n="wsFastCut">Быстро, по ключевым кадрам</span></label><button id="btn-ws-add-trim" class="btn small" data-i18n="wsAddTrim">Применить обрезку</button></div>
               <hr style="border:0;border-top:1px solid var(--border);margin:10px 0" />
+              <details class="export-options">
+                <summary data-i18n="rangesTitle">Экспорт фрагментов</summary>
+                <label><span data-i18n="rangesHint">Начало..конец, один фрагмент на строку</span><textarea id="ws-ranges" rows="3" placeholder="00:00:03..00:00:08"></textarea></label>
+                <div class="row"><label class="row"><input id="ws-ranges-join" type="checkbox" /><span data-i18n="rangesJoin">Склеить в один файл</span></label><button id="btn-ws-ranges" class="btn" data-i18n="wsExport">Экспорт</button></div>
+              </details>
+              <details class="export-options">
+                <summary data-i18n="waveformTitle">Звуковая волна</summary>
+                <div class="row"><label><span data-i18n="waveformStart">Начало, секунды</span><input id="waveform-start" type="number" min="0" step="any" value="0" /></label><button id="btn-waveform" class="btn" data-i18n="showWaveform">Показать 60 секунд</button></div>
+                <div id="waveform-plot" class="waveform hidden" role="img" data-i18n-aria="waveformTitle"></div>
+              </details>
               <b data-i18n="wsAspectTitle">Соотношение сторон</b>
               <div class="grid2">
                 <label><span data-i18n="wsRatio">Соотношение W:H</span><select id="ws-aspect-preset"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="4:3">4:3</option><option value="21:9">21:9</option><option value="custom" data-i18n="wsCustom">Своё…</option></select><input id="ws-aspect-ratio" type="text" value="16:9" class="hidden" placeholder="3:2" /></label>
@@ -358,7 +449,7 @@
                 <div class="cselect" id="set-user-goal"></div>
               </label>
             </div>
-            <div class="muted small" data-i18n="langNote">Американский английский (en-US) поддерживается полностью.</div>
+
             <label><span data-i18n="cookiesMode">Авторизация (Cookies):</span>
               <div class="cselect" id="set-cookies-mode"></div>
             </label>
@@ -421,6 +512,7 @@
             <label><span data-i18n="ffmpegPath">Путь к ffmpeg:</span>
               <input id="set-ffmpeg-path" type="text" data-i18n-ph="ffmpegPathPh" placeholder="Пусто — искать в PATH" spellcheck="false" />
             </label>
+            <label><span data-i18n="ffprobePath">Путь к ffprobe</span><input id="set-ffprobe-path" type="text" data-i18n-ph="ffmpegPathPh" placeholder="Пусто — искать в PATH" spellcheck="false" /></label>
             <div class="muted small" data-i18n="ffmpegHint">Укажите полный путь, если yt-dlp не находит ffmpeg из PATH.</div>
             <div class="row" style="justify-content:flex-start">
               <button id="btn-ffmpeg-check" class="btn small" data-i18n="ffmpegCheck">Проверить</button>
@@ -435,6 +527,7 @@
               <span class="colorrow"><input id="set-accent" type="text" placeholder="#bfff00" spellcheck="false" /><span class="colorprev" id="accent-prev"></span></span>
             </label>
             <div class="checks">
+              <label><input id="set-square-corners" type="checkbox" /> <span data-i18n="squareCorners">Прямые углы</span></label>
               <label><input id="set-show-logo" type="checkbox" /> <span data-i18n="showLogo">Показывать логотип на главном экране</span></label>
             </div>
             <div class="row" style="justify-content:flex-start">
@@ -452,6 +545,7 @@
     <section id="view-doctor" class="view hidden">
       <div class="row bar">
         <button id="btn-doctor-refresh" class="btn small" data-i18n="recheck">Проверить снова</button>
+        <button id="btn-ytdlp-update" class="btn small" data-i18n="updateDownloader">Установить или обновить yt-dlp</button>
       </div>
       <div id="doctor" class="list"></div>
     </section>
@@ -469,6 +563,41 @@
       <div id="presets-list" class="list" style="margin-top:8px"></div>
     </section>
   </main>
+
+  <dialog id="editor-json-dialog" class="card native-dialog" aria-labelledby="editor-json-title">
+    <div class="modal-head"><b id="editor-json-title" data-i18n="projectActions">Действия проекта (JSON)</b><form method="dialog"><button class="btn small" data-i18n="close">Закрыть</button></form></div>
+    <div class="advanced-dialog-body">
+      <textarea id="editor-json" rows="12" spellcheck="false" aria-labelledby="editor-json-title"></textarea>
+      <p class="ff-bad dialog-error" role="alert" hidden></p>
+      <div class="row"><button id="btn-save-editor-json" class="btn primary" data-i18n="save">Сохранить</button></div>
+    </div>
+  </dialog>
+  <dialog id="action-presets-dialog" class="card native-dialog" aria-labelledby="action-presets-title">
+    <div class="modal-head"><b id="action-presets-title" data-i18n="actionPresets">Наборы действий</b><form method="dialog"><button class="btn small" data-i18n="close">Закрыть</button></form></div>
+    <div class="advanced-dialog-body">
+      <div class="row"><select id="action-preset-select" aria-labelledby="action-presets-title"></select><button id="btn-apply-action-preset" class="btn" data-i18n="applyPreset">Применить набор</button></div>
+      <label><span data-i18n="actionPresetName">Название набора</span><input id="action-preset-name" type="text" /></label>
+      <p class="ff-bad dialog-error" role="alert" hidden></p>
+      <div class="row"><button id="save-action-preset" class="btn primary" data-i18n="saveNewPreset">Сохранить текущие действия</button></div>
+    </div>
+  </dialog>
+  <dialog id="batch-dialog" class="card native-dialog" aria-labelledby="batch-title">
+    <div class="modal-head"><b id="batch-title" data-i18n="batchTitle">Пакетный экспорт</b><form method="dialog"><button class="btn small" data-i18n="close">Закрыть</button></form></div>
+    <div class="advanced-dialog-body">
+      <p class="muted" data-i18n="batchHint">Текущие действия редактора применятся к каждому файлу.</p>
+      <button id="btn-batch-files" class="btn" data-i18n="openMedia">Открыть медиафайлы</button>
+      <label><span data-i18n="batchFiles">Пути к входным файлам, по одному на строку</span><textarea id="batch-files" rows="5"></textarea></label>
+      <label><span data-i18n="batchDestination">Папка экспорта</span><span class="row"><input id="batch-dir" type="text" /><button id="btn-batch-folder" class="btn" data-i18n="chooseFolder">Выбрать папку</button></span></label>
+      <label><span data-i18n="batchTemplate">Шаблон имени файла</span><input id="batch-template" type="text" placeholder="%(basename)s_converted.%(ext)s" /></label>
+      <label class="row"><input id="batch-skip" type="checkbox" /><span data-i18n="skipInvalid">Пропускать файлы с ошибками</span></label>
+      <div id="batch-report" class="batch-report" role="status"></div>
+      <div class="row"><button id="btn-batch-check" class="btn" data-i18n="checkBatch">Проверить</button><button id="btn-batch-run" class="btn primary" data-i18n="wsExport">Экспорт</button></div>
+    </div>
+  </dialog>
+  <dialog id="queue-log-dialog" class="card native-dialog" aria-labelledby="queue-log-title">
+    <div class="modal-head"><b id="queue-log-title" data-i18n="taskLog">Журнал задачи</b><form method="dialog"><button class="btn small" data-i18n="close">Закрыть</button></form></div>
+    <pre id="queue-log" class="slot-log"></pre>
+  </dialog>
 
   <!-- История: выдвижная панель (Shift+H) -->
   <aside id="history-drawer" class="drawer hidden" aria-hidden="true">
@@ -626,6 +755,7 @@
 
   <div id="toasts" aria-live="polite"></div>
 
+  <script src="../compiled/renderer/desktop.js"></script>
   <script src="../compiled/renderer/app.js"></script>
 </body>
 </html>

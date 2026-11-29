@@ -9,6 +9,6 @@ export interface TaskSnapshot {
 export interface Operation { type: string; config: Record<string, unknown> }
 export interface Pipeline {
   inputs: string[]; operations: Operation[];
-  output: { path: string; overwrite: boolean; target_megabytes?: number; two_pass?: boolean };
+  output: { path: string; overwrite: boolean; dir?: string; target_megabytes?: number; two_pass?: boolean };
   name?: string; id?: string;
 }
