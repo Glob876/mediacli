@@ -89,6 +89,27 @@ pub fn parse_time(raw: &str) -> Result<f64> {
     Ok(total)
 }
 
+pub(crate) fn is_still_image(info: &Value, input: &str) -> bool {
+    let format_name = string(&info["format"], "format_name").to_lowercase();
+    let image_format = format_name
+        .split(',')
+        .any(|part| matches!(part.trim(), "image2" | "mjpeg") || part.trim().ends_with("_pipe"));
+    let image_ext = Path::new(input)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tif" | "tiff" | "avif" | "heic" | "heif"
+            )
+        });
+    let has_audio = info["streams"]
+        .as_array()
+        .is_some_and(|streams| streams.iter().any(|s| s["codec_type"] == "audio"));
+    let duration = number(&info["format"], "duration", 0.0);
+    !has_audio && (image_format || (image_ext && duration <= 0.1))
+}
+
 pub fn capture(command: &[String], timeout: Duration) -> Result<Vec<u8>> {
     ensure!(!command.is_empty(), "empty command");
     let mut child = Command::new(&command[0])
@@ -289,7 +310,7 @@ pub fn build(p: &Pipeline, cfg: &Value) -> Result<Plan> {
     let info = probe(&inputs[0], cfg)?;
     let streams = info["streams"].as_array().context("missing streams")?;
     let has_video = streams.iter().any(|s| s["codec_type"] == "video");
-    let has_audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let mut has_audio = streams.iter().any(|s| s["codec_type"] == "audio");
     let mut extension = if has_video {
         "mp4".to_owned()
     } else {
@@ -839,6 +860,234 @@ pub fn build(p: &Pipeline, cfg: &Value) -> Result<Plan> {
                     "-".into(),
                 ]);
                 video_filters.push(format!("vidstabtransform=input='{path}'"));
+            }
+            "vhs" => {
+                ensure!(has_video, "vhs requires video or image input");
+                ensure!(!explicit_video_copy, "vhs requires video re-encoding");
+                let still_image = is_still_image(&info, &inputs[0]);
+                if still_image {
+                    let vhs_duration = n("duration", 6.0);
+                    ensure!(
+                        vhs_duration.is_finite() && vhs_duration > 0.0,
+                        "vhs duration must be positive"
+                    );
+                    input_args.extend(["-loop".into(), "1".into()]);
+                    args.extend(["-t".into(), format!("{vhs_duration}")]);
+                    duration = vhs_duration;
+                } else if !options["duration"].is_null() {
+                    let vhs_duration = n("duration", 0.0);
+                    ensure!(
+                        vhs_duration.is_finite() && vhs_duration > 0.0,
+                        "vhs duration must be positive"
+                    );
+                    args.extend(["-t".into(), format!("{vhs_duration}")]);
+                    duration = vhs_duration;
+                }
+                let ratio_w = n("ratio_w", 4.0);
+                let ratio_h = n("ratio_h", 3.0);
+                ensure!(ratio_w > 0.0 && ratio_h > 0.0, "ratio must be positive");
+                let mut width = n("width", 0.0) as i64;
+                let mut height = n("height", 0.0) as i64;
+                if width <= 0 && height <= 0 {
+                    height = 720;
+                    width = (height as f64 * ratio_w / ratio_h).round() as i64;
+                } else if width <= 0 {
+                    width = (height as f64 * ratio_w / ratio_h).round() as i64;
+                } else if height <= 0 {
+                    height = (width as f64 * ratio_h / ratio_w).round() as i64;
+                }
+                width += width % 2;
+                height += height % 2;
+                let mut chain: Vec<String> = Vec::new();
+                if !video_filters.is_empty() {
+                    chain.extend(video_filters.drain(..));
+                }
+                let mode = s("mode");
+                match mode.as_str() {
+                    "" | "letterbox" | "bars" | "pad" => {
+                        let color = if s("pad_color").is_empty() {
+                            "black".into()
+                        } else {
+                            s("pad_color")
+                        };
+                        chain.push(format!(
+                            "scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={color},setsar=1"
+                        ));
+                    }
+                    "crop" => {
+                        chain.push(format!(
+                            "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+                        ));
+                    }
+                    "stretch" => {
+                        chain.push(format!("scale={width}:{height},setsar=1"));
+                    }
+                    "keep" | "original" => {
+                        chain.push("scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".into());
+                    }
+                    _ => bail!(
+                        "unknown vhs mode: {mode} (expected crop, letterbox, bars, pad, stretch, or keep)"
+                    ),
+                }
+                let fps = if s("fps").is_empty() {
+                    "30".into()
+                } else {
+                    s("fps")
+                };
+                chain.push(format!("fps={fps}"));
+                let noise = n("noise", 18.0);
+                ensure!(
+                    noise.is_finite() && (0.0..=100.0).contains(&noise),
+                    "vhs noise must be between 0 and 100"
+                );
+                let glitch = n("glitch", 1.0);
+                ensure!(
+                    glitch.is_finite() && (0.0..=3.0).contains(&glitch),
+                    "vhs glitch must be between 0 and 3"
+                );
+                let scanlines = n("scanlines", 0.15);
+                ensure!(
+                    scanlines.is_finite() && (0.0..=0.5).contains(&scanlines),
+                    "vhs scanlines must be between 0 and 0.5"
+                );
+                chain.push("format=yuv420p".into());
+                chain.push("gblur=sigma=0.6".into());
+                if glitch > 0.0 {
+                    let cbh = (-4.0 * glitch).round() as i64;
+                    let crh = (5.0 * glitch).round() as i64;
+                    let cbv = (1.0 * glitch).round().max(1.0) as i64;
+                    let crv = -cbv;
+                    let rh = (2.0 * glitch).round().max(1.0) as i64;
+                    let bh = -rh;
+                    chain.push(format!(
+                        "chromashift=cbh={cbh}:crh={crh}:cbv={cbv}:crv={crv}"
+                    ));
+                    chain.push(format!("rgbashift=rh={rh}:bh={bh}"));
+                }
+                chain.push("unsharp=5:5:0.45:3:3:0.0".into());
+                if noise > 0.0 {
+                    chain.push(format!("noise=alls={}:allf=t+u", noise.round() as i64));
+                }
+                chain.push(
+                    "colorlevels=romin=0.06:gomin=0.06:bomin=0.07:romax=0.95:gomax=0.94:bomax=0.92"
+                        .into(),
+                );
+                chain.push("eq=contrast=1.04:saturation=1.08".into());
+                if scanlines > 0.0 {
+                    chain.push(format!("drawgrid=w=0:h=2:t=1:c=black@{scanlines:.2}"));
+                }
+                chain.push("vignette=PI/6".into());
+
+                let in_video = if mapped_video.is_empty() {
+                    "[0:v]".to_string()
+                } else {
+                    mapped_video.clone()
+                };
+                let mut graph = if complex.is_empty() {
+                    String::new()
+                } else {
+                    format!("{complex};")
+                };
+                let v_out = format!("[vhs_v{op_index}]");
+                if glitch > 0.0 {
+                    let band_h = ((height as f64) * 0.05).round().clamp(16.0, 44.0) as i64;
+                    let bot_h = ((height as f64) * 0.017).round().clamp(8.0, 16.0) as i64;
+                    let band_shift = (14.0 * glitch).round().max(4.0) as i64;
+                    let bot_shift = (10.0 * glitch).round().max(3.0) as i64;
+                    let band_noise = (75.0 * glitch.min(1.5)).round().clamp(20.0, 100.0) as i64;
+                    let bot_noise = (55.0 * glitch.min(1.5)).round().clamp(15.0, 90.0) as i64;
+                    let speed = (height as f64 * 0.5).round() as i64;
+                    let base_l = format!("[vhs_base{op_index}]");
+                    let glitch_l = format!("[vhs_gl{op_index}]");
+                    let bot_l = format!("[vhs_bot{op_index}]");
+                    let band_l = format!("[vhs_band{op_index}]");
+                    let hs_l = format!("[vhs_hs{op_index}]");
+                    let mid_l = format!("[vhs_mid{op_index}]");
+                    graph.push_str(&format!(
+                        "{in_video}{},split=3{base_l}{glitch_l}{bot_l};{glitch_l}rgbashift=rh={band_shift}:bh=-{band_shift},noise=alls={band_noise}:allf=t+u,eq=brightness=0.08,crop=iw:{band_h}:0:'mod(t*{speed},ih-{band_h})'{band_l};{bot_l}crop=iw:{bot_h}:0:ih-{bot_h},rgbashift=rh={bot_shift}:bh=-{bot_shift},noise=alls={bot_noise}:allf=t+u{hs_l};{base_l}{band_l}overlay=0:'mod(t*{speed},H-{band_h})':enable='lt(mod(t,2.1),0.65)'{mid_l};{mid_l}{hs_l}overlay=0:H-{bot_h},format=yuv420p{v_out}",
+                        chain.join(",")
+                    ));
+                } else {
+                    graph.push_str(&format!(
+                        "{in_video}{},format=yuv420p{v_out}",
+                        chain.join(",")
+                    ));
+                }
+                mapped_video = v_out;
+                if video == "copy" || video.is_empty() {
+                    video = "libx264".into();
+                }
+
+                let audio_enabled = options.get("audio").and_then(Value::as_bool).unwrap_or(true);
+                if audio_enabled {
+                    ensure!(!explicit_audio_copy, "vhs audio requires re-encoding");
+                    let a_out = format!("[vhs_a{op_index}]");
+                    if has_audio {
+                        let in_audio = if mapped_audio.is_empty() {
+                            "[0:a]".to_string()
+                        } else {
+                            mapped_audio.clone()
+                        };
+                        let pre_a = format!("[vhs_apre{op_index}]");
+                        let hiss_l = format!("[vhs_hiss{op_index}]");
+                        let mut af_chain = Vec::new();
+                        if !audio_filters.is_empty() {
+                            af_chain.extend(audio_filters.drain(..));
+                        }
+                        af_chain.push(
+                            "highpass=f=85,lowpass=f=7200,acompressor=threshold=-18dB:ratio=3:attack=10:release=100"
+                                .into(),
+                        );
+                        graph.push_str(&format!(
+                            ";{in_audio}{}{pre_a};anoisesrc=color=pink:amplitude=0.012:r=44100,lowpass=f=4500{hiss_l};{pre_a}{hiss_l}amix=inputs=2:duration=first{a_out}",
+                            af_chain.join(",")
+                        ));
+                    } else {
+                        let hiss_l = format!("[vhs_hiss{op_index}]");
+                        let hum_l = format!("[vhs_hum{op_index}]");
+                        let dur_opt = if duration > 0.0 {
+                            format!(":d={duration}")
+                        } else {
+                            String::new()
+                        };
+                        let hum_dur = if duration > 0.0 {
+                            format!(":duration={duration}")
+                        } else {
+                            String::new()
+                        };
+                        let fade_out = if duration > 0.3 {
+                            format!(",afade=t=out:st={:.3}:d=0.15", (duration - 0.15).max(0.0))
+                        } else {
+                            String::new()
+                        };
+                        graph.push_str(&format!(
+                            ";anoisesrc=color=pink:amplitude=0.03:r=44100{dur_opt},lowpass=f=4500{hiss_l};sine=frequency=60:sample_rate=44100{hum_dur},volume=0.014{hum_l};{hiss_l}{hum_l}amix=inputs=2:duration=shortest,afade=t=in:st=0:d=0.15{fade_out}{a_out}"
+                        ));
+                        if duration <= 0.0 && !args.iter().any(|arg| arg == "-shortest") {
+                            args.push("-shortest".into());
+                        }
+                        has_audio = true;
+                    }
+                    mapped_audio = a_out;
+                    if audio == "copy" || audio.is_empty() {
+                        audio = "aac".into();
+                    }
+                    if !args.iter().any(|arg| arg == "-b:a") {
+                        args.extend(["-b:a".into(), "128k".into()]);
+                    }
+                } else if has_audio && mapped_audio.is_empty() {
+                    mapped_audio = "0:a?".into();
+                }
+
+                complex = graph;
+                if !args.iter().any(|arg| arg == "-pix_fmt") {
+                    args.extend(["-pix_fmt".into(), "yuv420p".into()]);
+                }
+                if ["mp4", "mov", "m4v"].contains(&extension.as_str())
+                    && !args.iter().any(|arg| arg == "-movflags")
+                {
+                    args.extend(["-movflags".into(), "+faststart".into()]);
+                }
             }
             _ => bail!("unknown operation: {}", op.kind),
         }

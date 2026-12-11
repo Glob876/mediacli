@@ -211,7 +211,7 @@ pub fn run(arguments: Vec<String>) -> Result<()> {
 }
 pub fn help(command: &str) {
     println!(
-        "MediaCLI {} (Rust)\nUsage: mediacli [command] [flags] [arguments]\n\nWithout arguments: interactive terminal interface.\nCommands:\n  download video thumbnail probe inspect convert transcode trim aspect\n  mux demux concat filter audio subtitle metadata scale fps stabilize\n  pipeline editor size ranges waveform batch config presets history\n  queue doctor cookies library daemon gui tools\n\nTools: mediacli tools install | mediacli tools update (official yt-dlp releases)\n\nCommon flags: --json --dry-run --timeout 10m --server URL --token TOKEN\nMedia flags: --input FILE -o FILE --overwrite --project FILE\n  --op TYPE=JSON --options JSON --preset ID --save-project FILE\n  --size-mb MB --two-pass --preview SECONDS\nDownload flags: --quality HEIGHT --playlist --audio-only --audio-format FORMAT\n  --fields JSON/@FILE --set KEY=VALUE --output-dir DIRECTORY\n  --http-chunk-size 10M (0 disables HTTP chunks)\n\nSee docs/cli.md for all commands and examples.",
+        "MediaCLI {} (Rust)\nUsage: mediacli [command] [flags] [arguments]\n\nWithout arguments: interactive terminal interface.\nCommands:\n  download video thumbnail probe inspect convert transcode trim aspect\n  mux demux concat filter vhs audio subtitle metadata scale fps stabilize\n  pipeline editor size ranges waveform batch config presets history\n  queue doctor cookies library daemon gui tools\n\nTools: mediacli tools install | mediacli tools update (official yt-dlp releases)\n\nCommon flags: --json --dry-run --timeout 10m --server URL --token TOKEN\nMedia flags: --input FILE -o FILE --overwrite --project FILE\n  --op TYPE=JSON --options JSON --preset ID --save-project FILE\n  --size-mb MB --two-pass --preview SECONDS\nDownload flags: --quality HEIGHT --playlist --audio-only --audio-format FORMAT\n  --fields JSON/@FILE --set KEY=VALUE --output-dir DIRECTORY\n  --http-chunk-size 10M (0 disables HTTP chunks)\n\nSee docs/cli.md for all commands and examples.",
         crate::VERSION
     );
     let schema = config::schema();
@@ -421,7 +421,7 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
         "batch" => batch(args, &cfg).await,
         "ranges" => ranges(args, &cfg).await,
         "convert" | "transcode" | "trim" | "aspect" | "mux" | "demux" | "concat" | "filter"
-        | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize" | "pipeline"
+        | "vhs" | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize" | "pipeline"
         | "editor" | "size" => {
             let pipeline =
                 make_pipeline(command, args).map_err(|error| usage(error.to_string()))?;
@@ -431,6 +431,31 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
                     &json!({"saved":args.value("save-project")}),
                     args.boolean("json"),
                 );
+            }
+            if command == "vhs"
+                && server(args).is_empty()
+                && !args.has("project")
+                && pipeline.operations.len() == 1
+                && pipeline.output.target_megabytes == 0.0
+            {
+                let mut opts = pipeline.operations[0].config.clone();
+                let preview = args.number("preview", 0.0)?;
+                if preview > 0.0 {
+                    ensure!(
+                        (0.1..=15.0).contains(&preview),
+                        "preview must be 0.1–15 seconds"
+                    );
+                    opts["duration"] = json!(preview);
+                }
+                let result = crate::vhs::execute(
+                    &pipeline.inputs[0],
+                    &opts,
+                    &pipeline.output.path,
+                    pipeline.output.overwrite,
+                    args.boolean("dry-run"),
+                    &cfg,
+                )?;
+                return emit(&result, args.boolean("json"));
             }
             let mut plan = if ["convert", "transcode"].contains(&command)
                 && args.has("preset")
@@ -551,6 +576,7 @@ pub fn make_pipeline(command: &str, args: &Arguments) -> Result<Pipeline> {
                 }
                 "trim" => json!({"start":"0","mode":"reencode"}),
                 "aspect" => json!({"ratio_w":9,"ratio_h":16,"mode":"crop","size_preset":"1080p"}),
+                "vhs" => json!({"mode":"letterbox","ratio_w":4,"ratio_h":3,"height":720,"fps":"30","pad_color":"black","noise":18.0,"glitch":1.0,"scanlines":0.15,"audio":true}),
                 "concat" => json!({"mode":"filter","inputs":pipeline.inputs}),
                 "subtitle" => json!({"mode":"burn"}),
                 "scale" => json!({"width":1280,"algo":"lanczos"}),
@@ -584,7 +610,7 @@ pub fn make_pipeline(command: &str, args: &Arguments) -> Result<Pipeline> {
                     };
                 }
             }
-            if kind == "aspect" && args.has("ratio") {
+            if ["aspect", "vhs"].contains(&kind) && args.has("ratio") {
                 let ratio = args.value("ratio");
                 let (width, height) = ratio.split_once(':').context("ratio must be W:H")?;
                 options["ratio_w"] = json!(width.parse::<i64>()?);
@@ -1270,6 +1296,7 @@ fn validate_arguments(command: &str, args: &Arguments) -> Result<()> {
         "demux",
         "concat",
         "filter",
+        "vhs",
         "audio",
         "subtitle",
         "metadata",

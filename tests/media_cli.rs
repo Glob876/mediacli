@@ -527,3 +527,104 @@ fn ytdlp_prefers_high_quality_premerged_video_over_lower_separate_tracks() {
         );
     }
 }
+
+#[test]
+fn vhs_filter_supports_crop_bars_and_still_images() {
+    let f = Fixture::new();
+
+    // 1. Video with side-cropping to 4:3
+    let cropped = f.path("vhs_crop.mp4");
+    f.ok(&[
+        "vhs",
+        text(&f.input),
+        "--mode",
+        "crop",
+        "--ratio",
+        "4:3",
+        "--height",
+        "240",
+        "-o",
+        text(&cropped),
+        "--json",
+    ]);
+    let info = probe(&cropped);
+    assert_eq!(info["streams"][0]["width"], 320);
+    assert_eq!(info["streams"][0]["height"], 240);
+
+    // 2. Video with letterbox bars to 4:3
+    let bars = f.path("vhs_bars.mp4");
+    f.ok(&[
+        "vhs",
+        text(&f.input),
+        "--mode",
+        "bars",
+        "--ratio",
+        "4:3",
+        "--height",
+        "240",
+        "--pad-color",
+        "black",
+        "-o",
+        text(&bars),
+        "--json",
+    ]);
+    let info = probe(&bars);
+    assert_eq!(info["streams"][0]["width"], 320);
+    assert_eq!(info["streams"][0]["height"], 240);
+
+    // 3. Still image converted into a short 4:3 VHS video
+    let image = f.path("still.png");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=200x200:d=1",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&image)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let from_image = f.path("vhs_image.mp4");
+    f.ok(&[
+        "vhs",
+        text(&image),
+        "--mode",
+        "letterbox",
+        "--pad-color",
+        "white",
+        "--duration",
+        "2",
+        "--height",
+        "240",
+        "-o",
+        text(&from_image),
+        "--json",
+    ]);
+    let info = probe(&from_image);
+    assert_eq!(info["streams"][0]["width"], 320);
+    assert_eq!(info["streams"][0]["height"], 240);
+    let dur = info["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((dur - 2.0).abs() < 0.25);
+    assert!(
+        info["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["codec_type"] == "audio"),
+        "expected synthesized VHS tape audio track for still image"
+    );
+
+    // 4. Invalid VHS mode is rejected
+    let invalid = f.run(&["vhs", text(&f.input), "--mode", "invalid_mode", "--dry-run"]);
+    assert!(!invalid.status.success());
+}

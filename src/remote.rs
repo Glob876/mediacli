@@ -280,7 +280,7 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<bool> {
             }
         }
         "convert" | "transcode" | "trim" | "aspect" | "mux" | "demux" | "concat" | "filter"
-        | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize" | "pipeline"
+        | "vhs" | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize" | "pipeline"
         | "editor" | "size" => {
             let pipeline = pipeline(command, args).await?;
             if args.has("save-project") {

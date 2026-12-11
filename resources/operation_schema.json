@@ -101,5 +101,19 @@
     "end": "string",
     "mode": "string",
     "start": "string"
+  },
+  "vhs": {
+    "audio": "bool",
+    "duration": "*float64",
+    "fps": "string",
+    "glitch": "*float64",
+    "height": "int",
+    "mode": "string",
+    "noise": "*float64",
+    "pad_color": "string",
+    "ratio_h": "int",
+    "ratio_w": "int",
+    "scanlines": "*float64",
+    "width": "int"
   }
 }

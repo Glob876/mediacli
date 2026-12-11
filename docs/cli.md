@@ -40,7 +40,7 @@ mediacli config options
 | Соотношение сторон | `aspect --ratio 9:16 --mode crop/letterbox/blur/stretch` |
 | Добавить/извлечь дорожки | `mux`, `demux` |
 | Склейка | `concat --mode filter/demuxer` |
-| Звук, фильтры, субтитры, метаданные | `audio`, `filter`, `subtitle`, `metadata` |
+| Звук, фильтры, субтитры, метаданные | `audio`, `filter`, `vhs`, `subtitle`, `metadata` |
 | Размер кадра, FPS, стабилизация | `scale`, `fps`, `stabilize` |
 | Alt+3 и Pipeline | `pipeline`, `editor`, `--project`, `--op`, `--save-project` |
 | Предпросмотр результата | `pipeline --preview 5` |
@@ -137,6 +137,9 @@ mediacli subtitle input.mkv --mode extract --index 0 -o captions.srt
 mediacli metadata input.mp4 --title 'Запись' --artist 'Автор'
 mediacli scale input.mp4 --width 1280 --height 720
 mediacli fps input.mp4 --fps 30
+mediacli vhs photo.jpg --mode letterbox --pad-color white --duration 6 -o vhs.mp4
+mediacli vhs input.mp4 --mode crop --ratio 4:3 -o vhs_cropped.mp4
+mediacli vhs input.mp4 --mode bars --ratio 4:3 -o vhs_bars.mp4
 ```
 
 У каждой операции все поля модели операции доступны как флаги: подчёркивания заменены

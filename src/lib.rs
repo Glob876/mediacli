@@ -10,5 +10,6 @@ pub mod storage;
 pub mod theme;
 pub mod tools;
 pub mod tui;
+pub mod vhs;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
