@@ -421,8 +421,8 @@ pub async fn execute(command: &str, args: &Arguments) -> Result<()> {
         "batch" => batch(args, &cfg).await,
         "ranges" => ranges(args, &cfg).await,
         "convert" | "transcode" | "trim" | "aspect" | "mux" | "demux" | "concat" | "filter"
-        | "vhs" | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize" | "pipeline"
-        | "editor" | "size" => {
+        | "vhs" | "audio" | "subtitle" | "metadata" | "scale" | "fps" | "stabilize"
+        | "pipeline" | "editor" | "size" => {
             let pipeline =
                 make_pipeline(command, args).map_err(|error| usage(error.to_string()))?;
             if args.has("save-project") {
@@ -576,7 +576,9 @@ pub fn make_pipeline(command: &str, args: &Arguments) -> Result<Pipeline> {
                 }
                 "trim" => json!({"start":"0","mode":"reencode"}),
                 "aspect" => json!({"ratio_w":9,"ratio_h":16,"mode":"crop","size_preset":"1080p"}),
-                "vhs" => json!({"mode":"letterbox","ratio_w":4,"ratio_h":3,"height":720,"fps":"30","pad_color":"black","noise":18.0,"glitch":1.0,"scanlines":0.15,"audio":true}),
+                "vhs" => {
+                    json!({"mode":"letterbox","ratio_w":4,"ratio_h":3,"height":720,"fps":"30","pad_color":"black","noise":18.0,"glitch":1.0,"scanlines":0.15,"audio":true})
+                }
                 "concat" => json!({"mode":"filter","inputs":pipeline.inputs}),
                 "subtitle" => json!({"mode":"burn"}),
                 "scale" => json!({"width":1280,"algo":"lanczos"}),

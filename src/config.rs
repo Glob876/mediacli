@@ -130,12 +130,15 @@ pub fn validate(value: &Value) -> Result<()> {
 
 fn validate_download_changes(value: &Value, saved: &Value) -> Result<()> {
     for (mode, field, selected, message) in [
-        ("cookies_mode", "cookies_file", "file", "Choose a cookies file"),
+        (
+            "cookies_mode",
+            "cookies_file",
+            "file",
+            "Choose a cookies file",
+        ),
         ("proxy_mode", "proxy_url", "custom", "Enter the proxy URL"),
     ] {
-        if (value[mode] != saved[mode] || value[field] != saved[field])
-            && value[mode] == selected
-        {
+        if (value[mode] != saved[mode] || value[field] != saved[field]) && value[mode] == selected {
             ensure!(!string(value, field).trim().is_empty(), "{message}");
         }
     }
@@ -161,9 +164,9 @@ fn validate_download_changes(value: &Value, saved: &Value) -> Result<()> {
         let unchanged = saved["download_presets"]
             .as_array()
             .is_some_and(|previous| {
-                previous.iter().any(|item| {
-                    item["id"] == preset["id"] && item["fields"] == preset["fields"]
-                })
+                previous
+                    .iter()
+                    .any(|item| item["id"] == preset["id"] && item["fields"] == preset["fields"])
             });
         if !unchanged {
             let name = string(preset, "name");
@@ -204,7 +207,13 @@ pub fn download_fields() -> Value {
 }
 pub fn download_fields_for(cfg: &Value) -> Value {
     let mut fields = download_fields();
-    for key in ["audio_format", "sub_langs", "no_mtime", "windows_filenames", "use_archive"] {
+    for key in [
+        "audio_format",
+        "sub_langs",
+        "no_mtime",
+        "windows_filenames",
+        "use_archive",
+    ] {
         fields[key] = cfg[key].clone();
     }
     fields["concurrent_fragments"] = json!(string(cfg, "concurrent_fragments"));

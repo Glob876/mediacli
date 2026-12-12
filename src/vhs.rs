@@ -16,7 +16,11 @@ struct Rng(u64);
 
 impl Rng {
     fn new(seed: u64) -> Self {
-        Self(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
+        Self(if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        })
     }
     #[inline]
     fn next_u64(&mut self) -> u64 {
@@ -58,7 +62,12 @@ struct GlitchWindow {
     y_center: f32,
 }
 
-fn schedule_glitches(num_frames: usize, fps: f64, height: usize, rng: &mut Rng) -> Vec<GlitchWindow> {
+fn schedule_glitches(
+    num_frames: usize,
+    fps: f64,
+    height: usize,
+    rng: &mut Rng,
+) -> Vec<GlitchWindow> {
     let mut windows = Vec::new();
     let step = ((fps * 1.9).round() as usize).max(24);
     let mut frame = ((fps * 0.9).round() as usize).max(12);
@@ -75,7 +84,14 @@ fn schedule_glitches(num_frames: usize, fps: f64, height: usize, rng: &mut Rng) 
     windows
 }
 
-fn horizontal_box_blur(src: &[f32], dst: &mut [f32], prefix: &mut [f64], w: usize, h: usize, radius: usize) {
+fn horizontal_box_blur(
+    src: &[f32],
+    dst: &mut [f32],
+    prefix: &mut [f64],
+    w: usize,
+    h: usize,
+    radius: usize,
+) {
     let win = (2 * radius + 1) as f64;
     for y in 0..h {
         let row = &src[y * w..(y + 1) * w];
@@ -113,9 +129,8 @@ fn soft_blur_rgb(src: &[u8], dst: &mut [f32], tmp: &mut [f32], w: usize, h: usiz
             let ic = row_off + x * 3;
             let ir = row_off + xr * 3;
             for c in 0..3 {
-                tmp[ic + c] = 0.2 * src[il + c] as f32
-                    + 0.6 * src[ic + c] as f32
-                    + 0.2 * src[ir + c] as f32;
+                tmp[ic + c] =
+                    0.2 * src[il + c] as f32 + 0.6 * src[ic + c] as f32 + 0.2 * src[ir + c] as f32;
             }
         }
     }
@@ -142,14 +157,15 @@ fn write_vhs_wav(
     rng: &mut Rng,
 ) -> Result<()> {
     let sample_rate: u32 = 44_100;
-    let n_samples = ((sample_rate as f64 * duration).round() as usize).max(sample_rate as usize / 2);
+    let n_samples =
+        ((sample_rate as f64 * duration).round() as usize).max(sample_rate as usize / 2);
     let mut white = vec![0.0_f32; n_samples];
     for s in &mut white {
         *s = rng.normal(1.0);
     }
 
     let mut audio = vec![0.0_f32; n_samples];
-    for i in 0..n_samples {
+    for (i, sample) in audio.iter_mut().enumerate().take(n_samples) {
         let t = i as f32 / sample_rate as f32;
         let hum = 0.012 * (2.0 * PI * 60.0 * t).sin() + 0.005 * (2.0 * PI * 120.0 * t).sin();
         // 5-tap moving average for warm analog tape hiss
@@ -159,7 +175,7 @@ fn write_vhs_wav(
             sum += white[idx];
         }
         let hiss = (sum * 0.2) * 0.022;
-        audio[i] = hum + hiss;
+        *sample = hum + hiss;
     }
 
     if glitch_scale > 0.0 {
@@ -170,9 +186,9 @@ fn write_vhs_wav(
             let s1 = s1.min(n_samples);
             if s1 > s0 {
                 let span = (s1 - s0) as f32;
-                for i in s0..s1 {
-                    let env = (((i - s0) as f32 / span) * PI).sin();
-                    audio[i] += rng.normal(0.055 * glitch_scale.min(1.5)) * env;
+                for (offset, sample) in audio[s0..s1].iter_mut().enumerate() {
+                    let env = ((offset as f32 / span) * PI).sin();
+                    *sample += rng.normal(0.055 * glitch_scale.min(1.5)) * env;
                 }
             }
         }
@@ -217,7 +233,10 @@ pub fn execute(
     cfg: &Value,
 ) -> Result<Value> {
     let input_path = media::text_path(&config::user_path(input));
-    ensure!(Path::new(&input_path).is_file(), "input not found: {input_path}");
+    ensure!(
+        Path::new(&input_path).is_file(),
+        "input not found: {input_path}"
+    );
 
     let info = media::probe(&input_path, cfg)?;
     let streams = info["streams"].as_array().context("missing streams")?;
@@ -233,8 +252,17 @@ pub fn execute(
 
     let mode = s("mode");
     ensure!(
-        ["", "letterbox", "bars", "pad", "crop", "stretch", "keep", "original"]
-            .contains(&mode.as_str()),
+        [
+            "",
+            "letterbox",
+            "bars",
+            "pad",
+            "crop",
+            "stretch",
+            "keep",
+            "original"
+        ]
+        .contains(&mode.as_str()),
         "unknown vhs mode: {mode} (expected crop, letterbox, bars, pad, stretch, or keep)"
     );
 
@@ -269,7 +297,10 @@ pub fn execute(
         s("fps")
     };
     let fps: f64 = fps_str.parse().context("invalid vhs fps")?;
-    ensure!(fps.is_finite() && fps > 0.0 && fps <= 120.0, "invalid vhs fps");
+    ensure!(
+        fps.is_finite() && fps > 0.0 && fps <= 120.0,
+        "invalid vhs fps"
+    );
 
     let source_duration = number(&info["format"], "duration", 0.0);
     let target_duration = if still_image {
@@ -301,7 +332,10 @@ pub fn execute(
         scanlines.is_finite() && (0.0..=0.5).contains(&scanlines),
         "vhs scanlines must be between 0 and 0.5"
     );
-    let audio_enabled = options.get("audio").and_then(Value::as_bool).unwrap_or(true);
+    let audio_enabled = options
+        .get("audio")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
 
     let target = if output_path.is_empty() {
         media::unique_output(&input_path, "_vhs", "mp4", "")
@@ -534,7 +568,11 @@ pub fn execute(
 
         // 2. Global subtle jitter + per-scanline organic wobble + glitch tears + bottom head-switching
         let jitter_x = (rng.normal(0.7) * glitch.min(1.5)).round() as isize;
-        let jitter_y: isize = if rng.f32() < 0.08 * glitch.min(1.5) { 1 } else { 0 };
+        let jitter_y: isize = if rng.f32() < 0.08 * glitch.min(1.5) {
+            1
+        } else {
+            0
+        };
         let drift_x = if still_image {
             ((frame_idx as f32 / est_frames.max(1) as f32) * 2.0 * PI * 1.5).sin() * 2.0
         } else {
@@ -543,10 +581,10 @@ pub fn execute(
         .round() as isize;
 
         let phase = frame_idx as f32 * 0.45;
-        for y in 0..h {
+        for (y, shift) in row_shifts.iter_mut().enumerate().take(h) {
             let yf = y as f32;
             let w_val = (yf * 0.045 + phase).sin() * 1.1 + (yf * 0.17 - phase * 1.7).sin() * 0.6;
-            row_shifts[y] = (w_val * glitch.min(1.5)).round() as isize + jitter_x + drift_x;
+            *shift = (w_val * glitch.min(1.5)).round() as isize + jitter_x + drift_x;
         }
 
         let mut glitch_strength = 0.0_f32;
@@ -560,9 +598,9 @@ pub fn execute(
                 let y0 = (band_y - band_h / 2).clamp(0, h as isize) as usize;
                 let y1 = (band_y + band_h / 2).clamp(0, h as isize) as usize;
                 glitch_band = Some((y0, y1));
-                for y in y0..y1 {
+                for shift in &mut row_shifts[y0..y1] {
                     let tear = rng.uniform(-18.0, 18.0) * glitch_strength * glitch;
-                    row_shifts[y] += tear.round() as isize;
+                    *shift += tear.round() as isize;
                 }
                 break;
             }
@@ -570,16 +608,15 @@ pub fn execute(
 
         if glitch > 0.0 {
             let hs_sign = if rng.f32() > 0.2 { 1.0_f32 } else { -1.0_f32 };
-            for y in (h - hs_lines)..h {
+            for shift in &mut row_shifts[(h - hs_lines)..h] {
                 let hs = rng.uniform(6.0, 22.0) * hs_sign * glitch.min(1.5);
-                row_shifts[y] += hs.round() as isize;
+                *shift += hs.round() as isize;
             }
         }
 
         // Apply per-row horizontal shift + optional 1px vertical jitter
-        for y in 0..h {
+        for (y, &sh) in row_shifts.iter().enumerate().take(h) {
             let src_y = ((y as isize - jitter_y).rem_euclid(h as isize)) as usize;
-            let sh = row_shifts[y];
             let dst_row = y * w * 3;
             let src_row = src_y * w * 3;
             for x in 0..w {
@@ -706,10 +743,26 @@ pub fn execute(
                 let idx = y * w + x;
                 let p = idx * 3;
                 let vig = vignette[idx] * scan_k;
-                let ln = if noise > 0.0 { rng.normal(noise_luma_std) } else { 0.0 };
-                let cr = if noise > 0.0 { rng.normal(noise_chroma_std) } else { 0.0 };
-                let cg = if noise > 0.0 { rng.normal(noise_chroma_std) } else { 0.0 };
-                let cb = if noise > 0.0 { rng.normal(noise_chroma_std) } else { 0.0 };
+                let ln = if noise > 0.0 {
+                    rng.normal(noise_luma_std)
+                } else {
+                    0.0
+                };
+                let cr = if noise > 0.0 {
+                    rng.normal(noise_chroma_std)
+                } else {
+                    0.0
+                };
+                let cg = if noise > 0.0 {
+                    rng.normal(noise_chroma_std)
+                } else {
+                    0.0
+                };
+                let cb = if noise > 0.0 {
+                    rng.normal(noise_chroma_std)
+                } else {
+                    0.0
+                };
 
                 let r = (18.0 + (img[p] + ln + cr).clamp(0.0, 255.0) * (224.0 / 255.0)) * 1.01;
                 let g = (18.0 + (img[p + 1] + ln + cg).clamp(0.0, 255.0) * (224.0 / 255.0)) * 0.995;

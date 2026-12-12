@@ -900,7 +900,7 @@ pub fn build(p: &Pipeline, cfg: &Value) -> Result<Plan> {
                 height += height % 2;
                 let mut chain: Vec<String> = Vec::new();
                 if !video_filters.is_empty() {
-                    chain.extend(video_filters.drain(..));
+                    chain.append(&mut video_filters);
                 }
                 let mode = s("mode");
                 match mode.as_str() {
@@ -1018,7 +1018,10 @@ pub fn build(p: &Pipeline, cfg: &Value) -> Result<Plan> {
                     video = "libx264".into();
                 }
 
-                let audio_enabled = options.get("audio").and_then(Value::as_bool).unwrap_or(true);
+                let audio_enabled = options
+                    .get("audio")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
                 if audio_enabled {
                     ensure!(!explicit_audio_copy, "vhs audio requires re-encoding");
                     let a_out = format!("[vhs_a{op_index}]");
@@ -1032,7 +1035,7 @@ pub fn build(p: &Pipeline, cfg: &Value) -> Result<Plan> {
                         let hiss_l = format!("[vhs_hiss{op_index}]");
                         let mut af_chain = Vec::new();
                         if !audio_filters.is_empty() {
-                            af_chain.extend(audio_filters.drain(..));
+                            af_chain.append(&mut audio_filters);
                         }
                         af_chain.push(
                             "highpass=f=85,lowpass=f=7200,acompressor=threshold=-18dB:ratio=3:attack=10:release=100"

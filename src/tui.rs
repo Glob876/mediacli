@@ -3816,8 +3816,14 @@ mod tests {
         for height in ["420", "480", "720", "1080", "1440", "2160"] {
             assert!(choice.values.iter().any(|value| value == height));
         }
-        for _ in 0..choice.values.iter().position(|value| value == "720").unwrap() {
-            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)).unwrap();
+        for _ in 0..choice
+            .values
+            .iter()
+            .position(|value| value == "720")
+            .unwrap()
+        {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
+                .unwrap();
         }
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
