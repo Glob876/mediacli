@@ -203,8 +203,7 @@ pub fn run(arguments: Vec<String>) -> Result<()> {
             return crate::daemon::run(&args).await;
         }
         if ["gui", "--gui", "-gui", "-g"].contains(&command.as_str()) {
-            println!("./run.sh --electron");
-            return Ok(());
+            return crate::gui::run();
         }
         execute(command, &args).await
     })

@@ -8,6 +8,7 @@ description = "Terminal media tools powered by FFmpeg and yt-dlp"
 
 [dependencies]
 anyhow = "1"
+arboard = "3"
 base64 = "0.22"
 libc = "0.2"
 async-stream = "0.3"
@@ -15,9 +16,12 @@ axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 crossterm = "0.29"
 dirs = "6"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 fs2 = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 ratatui = "0.29"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rfd = "0.15"
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -2,6 +2,7 @@ pub mod cli;
 pub mod config;
 pub mod daemon;
 pub mod download;
+pub mod gui;
 pub mod media;
 pub mod queue;
 pub mod remote;
