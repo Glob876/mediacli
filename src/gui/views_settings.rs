@@ -129,224 +129,338 @@ pub fn draw_settings(app: &mut MediaGuiApp, ui: &mut egui::Ui, context: &egui::C
 }
 
 fn draw_settings_general(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
-    let mut dl_dir = config::string(&app.settings_draft, "download_dir");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("dlDir"));
-        ui.add(egui::TextEdit::singleline(&mut dl_dir).desired_width(340.0));
-        if ui.button(app.i18n.tr("chooseFolder")).clicked()
-            && let Some(folder) = rfd::FileDialog::new().pick_folder()
-        {
-            dl_dir = media::text_path(&folder);
-        }
-    });
-    app.settings_draft["download_dir"] = json!(dl_dir);
+    let palette = app.palette;
+    let label_width = 210.0;
+    let field_width = (ui.available_width() - label_width - 20.0).max(240.0);
 
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("language"));
-        let mut lang = config::string(&app.settings_draft, "language");
-        egui::ComboBox::from_id_salt("set_lang_combo")
-            .selected_text(&lang)
-            .show_ui(ui, |ui| {
-                for option in ["ru", "en", "en-US", "en-GB"] {
-                    ui.selectable_value(&mut lang, option.to_string(), option);
+    egui::Grid::new("settings_general_grid")
+        .num_columns(2)
+        .spacing(Vec2::new(14.0, 10.0))
+        .min_col_width(label_width)
+        .show(ui, |ui| {
+            // Download folder
+            ui.label(app.i18n.tr("dlDir"));
+            let mut dl_dir = config::string(&app.settings_draft, "download_dir");
+            let btn_width = 36.0;
+            let gap = 6.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add(
+                    egui::TextEdit::singleline(&mut dl_dir)
+                        .desired_width((field_width - btn_width - gap).max(160.0))
+                        .margin(egui::Margin::symmetric(8, 6)),
+                );
+                if icons::button(
+                    ui,
+                    Icon::FolderOpen,
+                    Vec2::new(btn_width, 28.0),
+                    palette.panel_elevated,
+                    Stroke::new(1.0_f32, palette.border),
+                    palette.foreground,
+                    palette.control_radius(),
+                )
+                .on_hover_text(app.i18n.tr("chooseFolder"))
+                .clicked()
+                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                {
+                    dl_dir = media::text_path(&folder);
                 }
             });
-        app.settings_draft["language"] = json!(lang);
+            app.settings_draft["download_dir"] = json!(dl_dir);
+            ui.end_row();
 
-        ui.label(app.i18n.tr("userGoal"));
-        let mut goal = config::string(&app.settings_draft, "user_goal");
-        egui::ComboBox::from_id_salt("set_goal_combo")
-            .selected_text(&goal)
-            .show_ui(ui, |ui| {
-                for option in ["editing", "downloading", "audio", "transcoding"] {
-                    ui.selectable_value(&mut goal, option.to_string(), option);
-                }
-            });
-        app.settings_draft["user_goal"] = json!(goal);
-    });
+            // Language
+            ui.label(app.i18n.tr("language"));
+            let mut lang = config::string(&app.settings_draft, "language");
+            egui::ComboBox::from_id_salt("set_lang_combo")
+                .selected_text(&lang)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["ru", "en", "en-US", "en-GB"] {
+                        ui.selectable_value(&mut lang, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["language"] = json!(lang);
+            ui.end_row();
 
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("cookiesMode"));
-        let mut mode = config::string(&app.settings_draft, "cookies_mode");
-        egui::ComboBox::from_id_salt("set_cookies_mode_combo")
-            .selected_text(&mode)
-            .show_ui(ui, |ui| {
-                for option in ["none", "browser", "file"] {
-                    ui.selectable_value(&mut mode, option.to_string(), option);
-                }
-            });
-        app.settings_draft["cookies_mode"] = json!(mode);
-    });
+            // User goal
+            ui.label(app.i18n.tr("userGoal"));
+            let mut goal = config::string(&app.settings_draft, "user_goal");
+            egui::ComboBox::from_id_salt("set_goal_combo")
+                .selected_text(&goal)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["editing", "downloading", "audio", "transcoding"] {
+                        ui.selectable_value(&mut goal, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["user_goal"] = json!(goal);
+            ui.end_row();
 
-    let mut cookies_file = config::string(&app.settings_draft, "cookies_file");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("cookiesFile"));
-        ui.add(egui::TextEdit::singleline(&mut cookies_file).desired_width(360.0));
-    });
-    app.settings_draft["cookies_file"] = json!(cookies_file);
+            // Cookies mode
+            ui.label(app.i18n.tr("cookiesMode"));
+            let mut mode = config::string(&app.settings_draft, "cookies_mode");
+            egui::ComboBox::from_id_salt("set_cookies_mode_combo")
+                .selected_text(&mode)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["none", "browser", "file"] {
+                        ui.selectable_value(&mut mode, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["cookies_mode"] = json!(mode);
+            ui.end_row();
 
-    let mut browser = config::string(&app.settings_draft, "cookies_browser");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("cookiesBrowser"));
-        egui::ComboBox::from_id_salt("set_browser_combo")
-            .selected_text(&browser)
-            .show_ui(ui, |ui| {
-                for option in [
-                    "chrome", "firefox", "brave", "edge", "opera", "vivaldi", "chromium", "safari",
-                ] {
-                    ui.selectable_value(&mut browser, option.to_string(), option);
-                }
-            });
-    });
-    app.settings_draft["cookies_browser"] = json!(browser);
+            // Cookies file
+            ui.label(app.i18n.tr("cookiesFile"));
+            let mut cookies_file = config::string(&app.settings_draft, "cookies_file");
+            ui.add(
+                egui::TextEdit::singleline(&mut cookies_file)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6)),
+            );
+            app.settings_draft["cookies_file"] = json!(cookies_file);
+            ui.end_row();
 
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("proxy"));
-        let mut proxy_mode = config::string(&app.settings_draft, "proxy_mode");
-        egui::ComboBox::from_id_salt("set_proxy_combo")
-            .selected_text(&proxy_mode)
-            .show_ui(ui, |ui| {
-                for option in ["system", "none", "custom"] {
-                    ui.selectable_value(&mut proxy_mode, option.to_string(), option);
-                }
-            });
-        app.settings_draft["proxy_mode"] = json!(proxy_mode);
+            // Cookies browser
+            ui.label(app.i18n.tr("cookiesBrowser"));
+            let mut browser = config::string(&app.settings_draft, "cookies_browser");
+            egui::ComboBox::from_id_salt("set_browser_combo")
+                .selected_text(&browser)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in [
+                        "chrome", "firefox", "brave", "edge", "opera", "vivaldi", "chromium",
+                        "safari",
+                    ] {
+                        ui.selectable_value(&mut browser, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["cookies_browser"] = json!(browser);
+            ui.end_row();
 
-        ui.label(app.i18n.tr("proxyUrl"));
-        let mut proxy_url = config::string(&app.settings_draft, "proxy_url");
-        ui.add(egui::TextEdit::singleline(&mut proxy_url).desired_width(220.0));
-        app.settings_draft["proxy_url"] = json!(proxy_url);
-    });
+            // Proxy mode
+            ui.label(app.i18n.tr("proxy"));
+            let mut proxy_mode = config::string(&app.settings_draft, "proxy_mode");
+            egui::ComboBox::from_id_salt("set_proxy_combo")
+                .selected_text(&proxy_mode)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["system", "none", "custom"] {
+                        ui.selectable_value(&mut proxy_mode, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["proxy_mode"] = json!(proxy_mode);
+            ui.end_row();
 
-    let mut use_archive = config::boolean(&app.settings_draft, "use_archive");
-    ui.checkbox(&mut use_archive, app.i18n.tr("archive"));
-    app.settings_draft["use_archive"] = json!(use_archive);
+            // Proxy URL
+            ui.label(app.i18n.tr("proxyUrl"));
+            let mut proxy_url = config::string(&app.settings_draft, "proxy_url");
+            ui.add(
+                egui::TextEdit::singleline(&mut proxy_url)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6)),
+            );
+            app.settings_draft["proxy_url"] = json!(proxy_url);
+            ui.end_row();
 
-    let mut archive_file = config::string(&app.settings_draft, "archive_file");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("archiveFile"));
-        ui.add(egui::TextEdit::singleline(&mut archive_file).desired_width(360.0));
-    });
-    app.settings_draft["archive_file"] = json!(archive_file);
+            // Archive toggle
+            ui.label(app.i18n.tr("archive"));
+            let mut use_archive = config::boolean(&app.settings_draft, "use_archive");
+            ui.checkbox(&mut use_archive, "");
+            app.settings_draft["use_archive"] = json!(use_archive);
+            ui.end_row();
+
+            // Archive file
+            ui.label(app.i18n.tr("archiveFile"));
+            let mut archive_file = config::string(&app.settings_draft, "archive_file");
+            ui.add(
+                egui::TextEdit::singleline(&mut archive_file)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6)),
+            );
+            app.settings_draft["archive_file"] = json!(archive_file);
+            ui.end_row();
+        });
 }
 
 fn draw_settings_codecs(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
-    let mut video_preset = config::string(&app.settings_draft, "video_preset");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("videoPreset"));
-        egui::ComboBox::from_id_salt("set_vp_combo")
-            .selected_text(&video_preset)
-            .show_ui(ui, |ui| {
-                for preset in &app.video_presets {
-                    let id = config::string(preset, "id");
-                    ui.selectable_value(&mut video_preset, id.clone(), id);
-                }
-            });
-    });
-    app.settings_draft["video_preset"] = json!(video_preset);
+    let label_width = 210.0;
+    let field_width = (ui.available_width() - label_width - 20.0).max(240.0);
 
-    let mut transcode_mode = config::string(&app.settings_draft, "transcode_mode");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("transcodeMode"));
-        egui::ComboBox::from_id_salt("set_tc_combo")
-            .selected_text(&transcode_mode)
-            .show_ui(ui, |ui| {
-                for option in ["embedded", "external"] {
-                    ui.selectable_value(&mut transcode_mode, option.to_string(), option);
-                }
-            });
-    });
-    app.settings_draft["transcode_mode"] = json!(transcode_mode);
+    egui::Grid::new("settings_codecs_grid")
+        .num_columns(2)
+        .spacing(Vec2::new(14.0, 10.0))
+        .min_col_width(label_width)
+        .show(ui, |ui| {
+            ui.label(app.i18n.tr("videoPreset"));
+            let mut video_preset = config::string(&app.settings_draft, "video_preset");
+            egui::ComboBox::from_id_salt("set_vp_combo")
+                .selected_text(&video_preset)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for preset in &app.video_presets {
+                        let id = config::string(preset, "id");
+                        ui.selectable_value(&mut video_preset, id.clone(), id);
+                    }
+                });
+            app.settings_draft["video_preset"] = json!(video_preset);
+            ui.end_row();
 
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("audioFmt"));
-        let mut af = config::string(&app.settings_draft, "audio_format");
-        egui::ComboBox::from_id_salt("set_af_combo")
-            .selected_text(&af)
-            .show_ui(ui, |ui| {
-                for option in ["mp3", "flac", "wav", "m4a", "opus", "ogg"] {
-                    ui.selectable_value(&mut af, option.to_string(), option);
-                }
-            });
-        app.settings_draft["audio_format"] = json!(af);
+            ui.label(app.i18n.tr("transcodeMode"));
+            let mut transcode_mode = config::string(&app.settings_draft, "transcode_mode");
+            egui::ComboBox::from_id_salt("set_tc_combo")
+                .selected_text(&transcode_mode)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["embedded", "external"] {
+                        ui.selectable_value(&mut transcode_mode, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["transcode_mode"] = json!(transcode_mode);
+            ui.end_row();
 
-        ui.label(app.i18n.tr("subLangs"));
-        let mut sub_langs = config::string(&app.settings_draft, "sub_langs");
-        ui.add(egui::TextEdit::singleline(&mut sub_langs).desired_width(140.0));
-        app.settings_draft["sub_langs"] = json!(sub_langs);
-    });
+            ui.label(app.i18n.tr("audioFmt"));
+            let mut af = config::string(&app.settings_draft, "audio_format");
+            egui::ComboBox::from_id_salt("set_af_combo")
+                .selected_text(&af)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["mp3", "flac", "wav", "m4a", "opus", "ogg"] {
+                        ui.selectable_value(&mut af, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["audio_format"] = json!(af);
+            ui.end_row();
 
-    let mut thumb_fmt = config::string(&app.settings_draft, "thumbnail_format");
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("thumbFormat"));
-        egui::ComboBox::from_id_salt("set_thumb_combo")
-            .selected_text(&thumb_fmt)
-            .show_ui(ui, |ui| {
-                for option in ["png", "jpg", "webp"] {
-                    ui.selectable_value(&mut thumb_fmt, option.to_string(), option);
-                }
-            });
-    });
-    app.settings_draft["thumbnail_format"] = json!(thumb_fmt);
+            ui.label(app.i18n.tr("subLangs"));
+            let mut sub_langs = config::string(&app.settings_draft, "sub_langs");
+            ui.add(
+                egui::TextEdit::singleline(&mut sub_langs)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6)),
+            );
+            app.settings_draft["sub_langs"] = json!(sub_langs);
+            ui.end_row();
 
-    let suffix = config::boolean(&app.settings_draft, "use_ffmpeg_suffix");
-    let mut suffix_mut = suffix;
-    ui.checkbox(&mut suffix_mut, app.i18n.tr("ffmpegSuffix"));
-    app.settings_draft["use_ffmpeg_suffix"] = json!(suffix_mut);
+            ui.label(app.i18n.tr("thumbFormat"));
+            let mut thumb_fmt = config::string(&app.settings_draft, "thumbnail_format");
+            egui::ComboBox::from_id_salt("set_thumb_combo")
+                .selected_text(&thumb_fmt)
+                .width(field_width)
+                .show_ui(ui, |ui| {
+                    for option in ["png", "jpg", "webp"] {
+                        ui.selectable_value(&mut thumb_fmt, option.to_string(), option);
+                    }
+                });
+            app.settings_draft["thumbnail_format"] = json!(thumb_fmt);
+            ui.end_row();
 
-    let mut overwrite = config::boolean(&app.settings_draft, "overwrite_original");
-    ui.checkbox(&mut overwrite, app.i18n.tr("overwriteOrig"));
-    app.settings_draft["overwrite_original"] = json!(overwrite);
+            ui.label(app.i18n.tr("ffmpegSuffix"));
+            let mut suffix = config::boolean(&app.settings_draft, "use_ffmpeg_suffix");
+            ui.checkbox(&mut suffix, "");
+            app.settings_draft["use_ffmpeg_suffix"] = json!(suffix);
+            ui.end_row();
+
+            ui.label(app.i18n.tr("overwriteOrig"));
+            let mut overwrite = config::boolean(&app.settings_draft, "overwrite_original");
+            ui.checkbox(&mut overwrite, "");
+            app.settings_draft["overwrite_original"] = json!(overwrite);
+            ui.end_row();
+        });
 }
 
 fn draw_settings_network(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
-    let mut fragments = config::number(&app.settings_draft, "concurrent_fragments", 4.0) as i64;
-    let mut queue_max = config::number(&app.settings_draft, "bg_queue_max", 3.0) as i64;
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("frags"));
-        ui.add(egui::DragValue::new(&mut fragments).range(1..=64));
-        ui.add_space(16.0);
-        ui.label(app.i18n.tr("queueMax"));
-        ui.add(egui::DragValue::new(&mut queue_max).range(1..=32));
-    });
-    app.settings_draft["concurrent_fragments"] = json!(fragments);
-    app.settings_draft["bg_queue_max"] = json!(queue_max);
+    let label_width = 210.0;
 
-    let mut no_mtime = config::boolean(&app.settings_draft, "no_mtime");
-    ui.checkbox(&mut no_mtime, app.i18n.tr("noMtime"));
-    app.settings_draft["no_mtime"] = json!(no_mtime);
+    egui::Grid::new("settings_network_grid")
+        .num_columns(2)
+        .spacing(Vec2::new(14.0, 10.0))
+        .min_col_width(label_width)
+        .show(ui, |ui| {
+            ui.label(app.i18n.tr("frags"));
+            let mut fragments =
+                config::number(&app.settings_draft, "concurrent_fragments", 4.0) as i64;
+            ui.add(egui::DragValue::new(&mut fragments).range(1..=64));
+            app.settings_draft["concurrent_fragments"] = json!(fragments);
+            ui.end_row();
 
-    let mut win_names = config::boolean(&app.settings_draft, "windows_filenames");
-    ui.checkbox(&mut win_names, app.i18n.tr("winNames"));
-    app.settings_draft["windows_filenames"] = json!(win_names);
+            ui.label(app.i18n.tr("queueMax"));
+            let mut queue_max = config::number(&app.settings_draft, "bg_queue_max", 3.0) as i64;
+            ui.add(egui::DragValue::new(&mut queue_max).range(1..=32));
+            app.settings_draft["bg_queue_max"] = json!(queue_max);
+            ui.end_row();
+
+            ui.label(app.i18n.tr("noMtime"));
+            let mut no_mtime = config::boolean(&app.settings_draft, "no_mtime");
+            ui.checkbox(&mut no_mtime, "");
+            app.settings_draft["no_mtime"] = json!(no_mtime);
+            ui.end_row();
+
+            ui.label(app.i18n.tr("winNames"));
+            let mut win_names = config::boolean(&app.settings_draft, "windows_filenames");
+            ui.checkbox(&mut win_names, "");
+            app.settings_draft["windows_filenames"] = json!(win_names);
+            ui.end_row();
+        });
 }
 
 fn draw_settings_tools(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let label_width = 210.0;
+    let field_width = (ui.available_width() - label_width - 20.0).max(240.0);
     let mut ffmpeg_path = config::string(&app.settings_draft, "ffmpeg_path");
     let mut ffprobe_path = config::string(&app.settings_draft, "ffprobe_path");
 
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("ffmpegPath"));
-        ui.add(
-            egui::TextEdit::singleline(&mut ffmpeg_path)
-                .desired_width(340.0)
-                .hint_text(app.i18n.tr("ffmpegPathPh")),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.label(app.i18n.tr("ffprobePath"));
-        ui.add(
-            egui::TextEdit::singleline(&mut ffprobe_path)
-                .desired_width(340.0)
-                .hint_text(app.i18n.tr("ffmpegPathPh")),
-        );
-    });
+    egui::Grid::new("settings_tools_grid")
+        .num_columns(2)
+        .spacing(Vec2::new(14.0, 10.0))
+        .min_col_width(label_width)
+        .show(ui, |ui| {
+            ui.label(app.i18n.tr("ffmpegPath"));
+            ui.add(
+                egui::TextEdit::singleline(&mut ffmpeg_path)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6))
+                    .hint_text(app.i18n.tr("ffmpegPathPh")),
+            );
+            ui.end_row();
+
+            ui.label(app.i18n.tr("ffprobePath"));
+            ui.add(
+                egui::TextEdit::singleline(&mut ffprobe_path)
+                    .desired_width(field_width)
+                    .margin(egui::Margin::symmetric(8, 6))
+                    .hint_text(app.i18n.tr("ffmpegPathPh")),
+            );
+            ui.end_row();
+        });
+
     app.settings_draft["ffmpeg_path"] = json!(ffmpeg_path);
     app.settings_draft["ffprobe_path"] = json!(ffprobe_path);
 
-    ui.label(RichText::new(app.i18n.tr("ffmpegHint")).small().color(palette.muted));
-    if ui.button(app.i18n.tr("ffmpegCheck")).clicked() {
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new(app.i18n.tr("ffmpegHint"))
+            .small()
+            .color(palette.muted),
+    );
+    ui.add_space(6.0);
+    if icons::action_button(
+        ui,
+        Icon::RotateCw,
+        app.i18n.tr("ffmpegCheck"),
+        30.0,
+        palette.panel_elevated,
+        Color32::from_rgb(0x2b, 0x32, 0x3a),
+        Stroke::new(1.0_f32, palette.border),
+        palette.foreground,
+        palette.foreground,
+        palette.control_radius(),
+        false,
+    )
+    .clicked()
+    {
         app.check_tool("ffmpeg", ffmpeg_path);
         app.check_tool("ffprobe", ffprobe_path);
     }
