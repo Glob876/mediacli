@@ -1,53 +1,80 @@
 use crate::{
     config,
     gui::{
+        icons::{self, Icon},
         state::{MediaGuiApp, PresetTab, SettingsTab, View},
         theme,
     },
     media,
     storage,
 };
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use serde_json::json;
 
 pub fn draw_settings(app: &mut MediaGuiApp, ui: &mut egui::Ui, context: &egui::Context) {
     let palette = app.palette;
 
     ui.horizontal_top(|ui| {
-        // Left tabs
+        // Left tabs with Lucide icons
         ui.vertical(|ui| {
-            ui.set_width(170.0);
+            ui.set_width(186.0);
             let tabs = [
-                (SettingsTab::General, app.i18n.tr("setTabGen")),
-                (SettingsTab::Codecs, app.i18n.tr("setTabCodecs")),
-                (SettingsTab::Network, app.i18n.tr("setTabNet")),
-                (SettingsTab::Tools, app.i18n.tr("setTabTools")),
-                (SettingsTab::Interface, app.i18n.tr("setTabIface")),
+                (SettingsTab::General, Icon::Settings, app.i18n.tr("setTabGen")),
+                (SettingsTab::Codecs, Icon::Film, app.i18n.tr("setTabCodecs")),
+                (SettingsTab::Network, Icon::Activity, app.i18n.tr("setTabNet")),
+                (SettingsTab::Tools, Icon::Terminal, app.i18n.tr("setTabTools")),
+                (SettingsTab::Interface, Icon::Sparkles, app.i18n.tr("setTabIface")),
             ];
-            for (tab, label) in tabs {
+            for (tab, icon, label) in tabs {
                 let active = app.settings_tab == tab;
                 let fill = if active {
                     palette.accent
                 } else {
-                    palette.input
+                    palette.panel
+                };
+                let hover_fill = if active {
+                    palette.accent
+                } else {
+                    palette.panel_elevated
+                };
+                let stroke = if active {
+                    Stroke::new(1.0_f32, palette.accent)
+                } else {
+                    Stroke::new(1.0_f32, palette.border)
                 };
                 let text_color = if active {
                     palette.accent_contrast_text()
                 } else {
                     palette.foreground
                 };
-                let button = egui::Button::new(RichText::new(label).strong().color(text_color))
-                    .fill(fill)
-                    .stroke(Stroke::new(1.0_f32, palette.accent))
-                    .corner_radius(palette.control_radius())
-                    .min_size(Vec2::new(165.0, 32.0));
-                if ui.add(button).clicked() {
+                let icon_color = if active {
+                    palette.accent_contrast_text()
+                } else {
+                    palette.muted
+                };
+                if icons::icon_label_button(
+                    ui,
+                    icon,
+                    label,
+                    34.0,
+                    182.0,
+                    fill,
+                    hover_fill,
+                    stroke,
+                    icon_color,
+                    text_color,
+                    palette.control_radius(),
+                    false,
+                )
+                .clicked()
+                {
                     app.settings_tab = tab;
                 }
+                ui.add_space(2.0);
             }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         // Right pane
         ui.vertical(|ui| {
@@ -62,8 +89,27 @@ pub fn draw_settings(app: &mut MediaGuiApp, ui: &mut egui::Ui, context: &egui::C
                 }
             });
 
-            ui.add_space(8.0);
-            if theme::primary_button(ui, &palette, app.i18n.tr("save")).clicked() {
+            ui.add_space(10.0);
+            let hover_fill = Color32::from_rgb(
+                palette.accent.r().saturating_sub(14),
+                palette.accent.g().saturating_sub(14),
+                palette.accent.b(),
+            );
+            if icons::action_button(
+                ui,
+                Icon::Save,
+                app.i18n.tr("save"),
+                32.0,
+                palette.accent,
+                hover_fill,
+                Stroke::new(1.0_f32, palette.accent),
+                palette.accent_contrast_text(),
+                palette.accent_contrast_text(),
+                palette.control_radius(),
+                true,
+            )
+            .clicked()
+            {
                 if let Err(error) = config::validate(&app.settings_draft) {
                     app.toast(format!("{error:#}"), true);
                 } else if let Err(error) = config::save(&app.settings_draft) {
@@ -243,13 +289,14 @@ fn draw_settings_codecs(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     });
     app.settings_draft["thumbnail_format"] = json!(thumb_fmt);
 
-    let mut suffix = config::boolean(&app.settings_draft, "ffmpeg_auto_suffix");
-    ui.checkbox(&mut suffix, app.i18n.tr("ffmpegSuffix"));
-    app.settings_draft["ffmpeg_auto_suffix"] = json!(suffix);
+    let suffix = config::boolean(&app.settings_draft, "use_ffmpeg_suffix");
+    let mut suffix_mut = suffix;
+    ui.checkbox(&mut suffix_mut, app.i18n.tr("ffmpegSuffix"));
+    app.settings_draft["use_ffmpeg_suffix"] = json!(suffix_mut);
 
-    let mut overwrite = config::boolean(&app.settings_draft, "ffmpeg_overwrite_orig");
+    let mut overwrite = config::boolean(&app.settings_draft, "overwrite_original");
     ui.checkbox(&mut overwrite, app.i18n.tr("overwriteOrig"));
-    app.settings_draft["ffmpeg_overwrite_orig"] = json!(overwrite);
+    app.settings_draft["overwrite_original"] = json!(overwrite);
 }
 
 fn draw_settings_network(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
@@ -365,9 +412,9 @@ fn draw_settings_interface(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     ui.checkbox(&mut square, app.i18n.tr("squareCorners"));
     app.settings_draft["square_corners"] = json!(square);
 
-    let mut show_logo = config::boolean(&app.settings_draft, "show_logo");
+    let mut show_logo = config::boolean(&app.settings_draft, "show_home_logo");
     ui.checkbox(&mut show_logo, app.i18n.tr("showLogo"));
-    app.settings_draft["show_logo"] = json!(show_logo);
+    app.settings_draft["show_home_logo"] = json!(show_logo);
 
     ui.add_space(6.0);
     if theme::danger_button(ui, &palette, app.i18n.tr("resetBtn")).clicked() {

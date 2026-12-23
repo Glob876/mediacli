@@ -2,13 +2,14 @@ use crate::{
     config,
     download,
     gui::{
+        icons::{self, Icon},
         state::{MediaGuiApp, TaskFilter, View, format_bytes, localized_field, open_with_system},
         theme,
     },
     media,
     queue::Task,
 };
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use serde_json::{Value, json};
 
 pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
@@ -17,60 +18,123 @@ pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     // Download composer card
     palette.card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.label(
-            RichText::new(app.i18n.tr("downloadLinks"))
-                .strong()
-                .color(palette.foreground),
-        );
-        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            icons::inline(ui, Icon::Download, 15.0, palette.accent);
+            ui.label(
+                RichText::new(app.i18n.tr("downloadLinks"))
+                    .strong()
+                    .color(palette.foreground),
+            );
+        });
+        ui.add_space(6.0);
 
-        ui.horizontal_top(|ui| {
-            let text_width = (ui.available_width() - 220.0).max(200.0);
-            let input = egui::TextEdit::multiline(&mut app.download.urls)
-                .desired_rows(2)
+        // Input row — every control locked to 34px height for crisp vertical alignment
+        let row_height = 34.0;
+        let btn_paste_w = 40.0;
+        let btn_gear_w = 40.0;
+        let btn_dl_w = 116.0;
+        let gap = 8.0;
+        let text_width =
+            (ui.available_width() - btn_paste_w - btn_gear_w - btn_dl_w - gap * 3.0).max(160.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let input = egui::TextEdit::singleline(&mut app.download.urls)
                 .desired_width(text_width)
+                .min_size(Vec2::new(text_width, row_height))
+                .margin(egui::Margin::symmetric(10, 8))
                 .hint_text(app.i18n.tr("downloadLinksHint"));
-            ui.add(input);
+            let input_resp = ui.add(input);
+            if input_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                start_downloads(app);
+            }
 
-            if ui.button(app.i18n.tr("pasteLinks")).clicked()
+            if icons::button(
+                ui,
+                Icon::ClipboardPaste,
+                Vec2::new(btn_paste_w, row_height),
+                palette.panel_elevated,
+                Stroke::new(1.0_f32, palette.border),
+                palette.foreground,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("pasteLinks"))
+            .clicked()
                 && let Ok(mut clipboard) = arboard::Clipboard::new()
                 && let Ok(text) = clipboard.get_text()
             {
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {
                     if !app.download.urls.trim().is_empty() {
-                        app.download.urls.push('\n');
+                        app.download.urls.push(' ');
                     }
                     app.download.urls.push_str(trimmed);
                 }
             }
 
-            let gear_label = if app.download.panel_open {
-                "⚙ -"
+            let gear_fill = if app.download.panel_open {
+                palette.accent_dim
             } else {
-                "⚙ +"
+                palette.panel_elevated
             };
-            if ui
-                .button(gear_label)
-                .on_hover_text(app.i18n.tr("dlSettings"))
-                .clicked()
+            let gear_stroke = if app.download.panel_open {
+                Stroke::new(1.0_f32, palette.accent)
+            } else {
+                Stroke::new(1.0_f32, palette.border)
+            };
+            let gear_color = if app.download.panel_open {
+                palette.accent
+            } else {
+                palette.foreground
+            };
+            if icons::button(
+                ui,
+                Icon::Sliders,
+                Vec2::new(btn_gear_w, row_height),
+                gear_fill,
+                gear_stroke,
+                gear_color,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("dlSettings"))
+            .clicked()
             {
                 app.download.panel_open = !app.download.panel_open;
             }
 
-            if theme::primary_button(ui, &palette, app.i18n.tr("download")).clicked() {
+            let download_hover = Color32::from_rgb(
+                palette.accent.r().saturating_sub(14),
+                palette.accent.g().saturating_sub(14),
+                palette.accent.b(),
+            );
+            let dl_resp = icons::action_button(
+                ui,
+                Icon::Download,
+                app.i18n.tr("download"),
+                row_height,
+                palette.accent,
+                download_hover,
+                Stroke::new(1.0_f32, palette.accent),
+                palette.accent_contrast_text(),
+                palette.accent_contrast_text(),
+                palette.control_radius(),
+                true,
+            );
+            if dl_resp.clicked() {
                 start_downloads(app);
             }
         });
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
+            ui.set_min_height(26.0);
             ui.checkbox(
                 &mut app.download.whole_playlist,
                 app.i18n.tr("wholePlaylist"),
             );
             ui.separator();
-            ui.label(app.i18n.tr("downloadMode"));
+            icons::inline(ui, Icon::Layers, 14.0, palette.muted);
+            ui.label(RichText::new(app.i18n.tr("downloadMode")).color(palette.muted));
             let modes = [
                 ("media", app.i18n.tr("downloadMedia")),
                 ("audio", app.i18n.tr("downloadAudio")),
@@ -93,13 +157,21 @@ pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
         });
     });
 
-    // Collapsible download settings panel
-    if app.download.panel_open {
-        ui.add_space(8.0);
-        draw_download_options_panel(app, ui);
+    // Smoothly collapsible download settings panel
+    let panel_anim = ui.ctx().animate_bool_with_time(
+        egui::Id::new("dl_options_panel_anim"),
+        app.download.panel_open,
+        0.18,
+    );
+    if panel_anim > 0.01 {
+        ui.add_space(8.0 * panel_anim);
+        ui.scope(|ui| {
+            ui.multiply_opacity(panel_anim);
+            draw_download_options_panel(app, ui);
+        });
     }
 
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
     let all_tasks: Vec<Task> = app
         .queue
@@ -114,13 +186,28 @@ pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     }
 
     ui.horizontal(|ui| {
+        icons::inline(ui, Icon::Activity, 14.0, palette.muted);
         ui.label(
             RichText::new(format!("{} ({})", app.i18n.tr("slotsTitle"), all_tasks.len()))
                 .color(palette.muted),
         );
         draw_filter_combo(app, ui, "dl_filter_combo", true);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(app.i18n.tr("clearDone")).clicked() {
+            if icons::action_button(
+                ui,
+                Icon::Trash2,
+                app.i18n.tr("clearDone"),
+                28.0,
+                palette.panel_elevated,
+                Color32::from_rgb(0x2b, 0x32, 0x3a),
+                Stroke::new(1.0_f32, palette.border),
+                palette.muted,
+                palette.foreground,
+                palette.control_radius(),
+                false,
+            )
+            .clicked()
+            {
                 for task in &all_tasks {
                     if task.finalized {
                         app.download.hidden_done_ids.insert(task.id);
@@ -141,6 +228,7 @@ pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
 
     if filtered.is_empty() {
         palette.card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(RichText::new(app.i18n.tr("noMatches")).color(palette.muted));
         });
         return;
@@ -161,22 +249,25 @@ fn draw_home_empty(app: &MediaGuiApp, ui: &mut egui::Ui) {
     palette.card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.vertical_centered(|ui| {
-            ui.add_space(28.0);
-            if config::boolean(&app.config, "show_logo")
+            ui.add_space(34.0);
+            if config::boolean(&app.config, "show_home_logo")
                 && let Some(texture) = &app.logo_texture
             {
-                ui.add(egui::Image::new(texture).fit_to_exact_size(Vec2::new(112.0, 63.0)));
+                ui.add(egui::Image::new(texture).fit_to_exact_size(Vec2::new(96.0, 54.0)));
+                ui.add_space(12.0);
+            } else {
+                icons::inline(ui, Icon::Download, 34.0, palette.muted);
                 ui.add_space(10.0);
             }
             ui.label(
                 RichText::new(app.i18n.tr("noDownloads"))
-                    .size(18.0)
+                    .size(17.0)
                     .strong()
                     .color(palette.foreground),
             );
             ui.add_space(6.0);
             ui.label(RichText::new(app.i18n.tr("downloadEmptyHint")).color(palette.muted));
-            ui.add_space(28.0);
+            ui.add_space(34.0);
         });
     });
 }
@@ -186,15 +277,27 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     let is_russian = app.i18n.is_russian();
 
     palette.card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
+            icons::inline(ui, Icon::Folder, 14.0, palette.muted);
             ui.label(app.i18n.tr("destinationOverride"));
-            let field_width = (ui.available_width() - 160.0).max(160.0);
+            let field_width = (ui.available_width() - 200.0).max(160.0);
             ui.add(
                 egui::TextEdit::singleline(&mut app.download.output_dir)
                     .desired_width(field_width)
                     .hint_text(app.i18n.tr("defaultDestination")),
             );
-            if ui.button(app.i18n.tr("chooseFolder")).clicked()
+            if icons::button(
+                ui,
+                Icon::FolderOpen,
+                Vec2::splat(28.0),
+                palette.panel_elevated,
+                Stroke::new(1.0_f32, palette.border),
+                palette.foreground,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("chooseFolder"))
+            .clicked()
                 && let Some(folder) = rfd::FileDialog::new().pick_folder()
             {
                 app.download.output_dir = media::text_path(&folder);
@@ -202,6 +305,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
         });
 
         ui.horizontal(|ui| {
+            icons::inline(ui, Icon::Layers, 14.0, palette.muted);
             ui.label(app.i18n.tr("dlSavedPreset"));
             let saved_presets = app.config["download_presets"]
                 .as_array()
@@ -216,14 +320,11 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             egui::ComboBox::from_id_salt("dl_saved_preset_combo")
                 .selected_text(current_name)
                 .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_value(
-                            &mut app.download.saved_preset_id,
-                            String::new(),
-                            "—",
-                        )
-                        .clicked()
-                    {}
+                    let _ = ui.selectable_value(
+                        &mut app.download.saved_preset_id,
+                        String::new(),
+                        "—",
+                    );
                     for preset in &saved_presets {
                         let id = config::string(preset, "id");
                         let name = config::string(preset, "name");
@@ -240,11 +341,13 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             }
 
             ui.separator();
+            icons::inline(ui, Icon::Music, 14.0, palette.muted);
             ui.checkbox(&mut app.download.audio_only, app.i18n.tr("dlAudioOnly"));
         });
 
         if !app.download.audio_only {
             ui.horizontal(|ui| {
+                icons::inline(ui, Icon::Film, 14.0, palette.muted);
                 ui.label(app.i18n.tr("dlVideoPreset"));
                 let selected_vp_name = app
                     .video_presets
@@ -293,7 +396,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 ui.label(app.i18n.tr("presetVcodec"));
                 egui::ComboBox::from_id_salt("dl_vcodec_combo")
                     .selected_text(&app.download.vcodec)
-                    .width(120.0)
+                    .width(110.0)
                     .show_ui(ui, |ui| {
                         for codec in ["auto", "av1", "vp9", "hevc", "h264"] {
                             ui.selectable_value(
@@ -311,7 +414,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 };
                 egui::ComboBox::from_id_salt("dl_fps_combo")
                     .selected_text(fps_label)
-                    .width(90.0)
+                    .width(86.0)
                     .show_ui(ui, |ui| {
                         for fps in ["", "24", "30", "50", "60"] {
                             let label = if fps.is_empty() { "Any" } else { fps };
@@ -325,6 +428,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             });
         } else {
             ui.horizontal(|ui| {
+                icons::inline(ui, Icon::Music, 14.0, palette.muted);
                 ui.label(app.i18n.tr("audioFmt"));
                 let formats = app.metadata["audio_formats"]
                     .as_array()
@@ -361,6 +465,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
         }
 
         ui.horizontal(|ui| {
+            icons::inline(ui, Icon::Scissors, 14.0, palette.muted);
             ui.label(app.i18n.tr("dlCut"));
             ui.add(
                 egui::TextEdit::singleline(&mut app.download.time_range)
@@ -388,12 +493,26 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
         });
 
         ui.horizontal(|ui| {
-            if ui.button(app.i18n.tr("dlSavePreset")).clicked() {
+            if icons::action_button(
+                ui,
+                Icon::Save,
+                app.i18n.tr("dlSavePreset"),
+                28.0,
+                palette.panel_elevated,
+                Color32::from_rgb(0x2b, 0x32, 0x3a),
+                Stroke::new(1.0_f32, palette.border),
+                palette.accent,
+                palette.foreground,
+                palette.control_radius(),
+                false,
+            )
+            .clicked()
+            {
                 app.preset_editor.open = true;
                 app.preset_editor.editing_id = None;
                 app.preset_editor.name = String::new();
                 app.preset_editor.fields = build_download_fields(app);
-                app.view = View::Presets;
+                app.switch_view(View::Presets);
             }
         });
     });
@@ -456,7 +575,6 @@ fn build_download_fields(app: &MediaGuiApp) -> Value {
             .find(|p| config::string(p, "id") == app.download.saved_preset_id)
     {
         let _ = config::merge(&mut fields, &preset["fields"]);
-        // Re-apply explicit quick toggles from form
         fields["audio_only"] = json!(app.download.audio_only || app.download.mode == "audio");
         if !app.download.time_range.trim().is_empty() {
             fields["download_section"] = json!(app.download.time_range.trim());
@@ -537,7 +655,18 @@ pub fn draw_queue(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         draw_filter_combo(app, ui, "queue_filter_combo", false);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(app.i18n.tr("refresh")).clicked() {
+            if icons::button(
+                ui,
+                Icon::RotateCw,
+                Vec2::splat(28.0),
+                palette.panel_elevated,
+                Stroke::new(1.0_f32, palette.border),
+                palette.foreground,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("refresh"))
+            .clicked()
+            {
                 app.refresh_history();
             }
         });
@@ -555,7 +684,14 @@ pub fn draw_queue(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
 
     if tasks.is_empty() {
         palette.card_frame().show(ui, |ui| {
-            ui.label(RichText::new(app.i18n.tr("noMatches")).color(palette.muted));
+            ui.set_min_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.add_space(24.0);
+                icons::inline(ui, Icon::Activity, 28.0, palette.muted);
+                ui.add_space(8.0);
+                ui.label(RichText::new(app.i18n.tr("noMatches")).color(palette.muted));
+                ui.add_space(24.0);
+            });
         });
         return;
     }
@@ -601,6 +737,7 @@ pub fn draw_task_card(app: &mut MediaGuiApp, ui: &mut egui::Ui, task: &Task, inl
     let status_color = theme::status_color(&palette, &task.status);
 
     palette.card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("#{}", task.id))
@@ -608,19 +745,36 @@ pub fn draw_task_card(app: &mut MediaGuiApp, ui: &mut egui::Ui, task: &Task, inl
                     .color(palette.muted),
             );
             ui.label(RichText::new(&task.title).strong());
-            ui.label(
-                RichText::new(&task.status)
-                    .strong()
-                    .color(status_color),
-            );
+            ui.label(RichText::new(&task.status).strong().color(status_color));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if task.active() {
-                    if theme::danger_button(ui, &palette, app.i18n.tr("cancel")).clicked() {
+                    if icons::button(
+                        ui,
+                        Icon::X,
+                        Vec2::splat(26.0),
+                        palette.panel_elevated,
+                        Stroke::new(1.0_f32, palette.danger),
+                        palette.danger,
+                        palette.control_radius(),
+                    )
+                    .on_hover_text(app.i18n.tr("cancel"))
+                    .clicked()
+                    {
                         app.queue.cancel(task.id);
                     }
                 } else if task.status != "done"
                     && task.status != "completed"
-                    && ui.button("↻").on_hover_text("Retry").clicked()
+                    && icons::button(
+                        ui,
+                        Icon::RotateCw,
+                        Vec2::splat(26.0),
+                        palette.panel_elevated,
+                        Stroke::new(1.0_f32, palette.border),
+                        palette.foreground,
+                        palette.control_radius(),
+                    )
+                    .on_hover_text("Retry")
+                    .clicked()
                 {
                     match app.queue.retry(task.id) {
                         Ok(new_id) => app.toast(format!("Retried as #{new_id}"), false),
@@ -628,23 +782,51 @@ pub fn draw_task_card(app: &mut MediaGuiApp, ui: &mut egui::Ui, task: &Task, inl
                     }
                 }
 
-                if ui.button(app.i18n.tr("taskLog")).clicked() {
-                    if inline_log {
-                        if !app.download.expanded_logs.remove(&task.id) {
-                            app.download.expanded_logs.insert(task.id);
-                        }
-                    } else {
-                        app.log_dialog_task_id = Some(task.id);
-                    }
+                if icons::button(
+                    ui,
+                    Icon::Maximize2,
+                    Vec2::splat(26.0),
+                    palette.panel_elevated,
+                    Stroke::new(1.0_f32, palette.border),
+                    palette.muted,
+                    palette.control_radius(),
+                )
+                .on_hover_text(app.i18n.tr("taskLog"))
+                .clicked()
+                {
+                    app.log_dialog_task_id = Some(task.id);
                 }
 
-                if ui.button("⤢").on_hover_text(app.i18n.tr("taskLog")).clicked() {
-                    app.log_dialog_task_id = Some(task.id);
+                if inline_log
+                    && icons::button(
+                        ui,
+                        Icon::Terminal,
+                        Vec2::splat(26.0),
+                        palette.panel_elevated,
+                        Stroke::new(1.0_f32, palette.border),
+                        palette.muted,
+                        palette.control_radius(),
+                    )
+                    .on_hover_text(app.i18n.tr("taskLog"))
+                    .clicked()
+                    && !app.download.expanded_logs.remove(&task.id)
+                {
+                    app.download.expanded_logs.insert(task.id);
                 }
 
                 if !task.target.is_empty()
                     && std::path::Path::new(&task.target).exists()
-                    && ui.button("▶").on_hover_text("Open").clicked()
+                    && icons::button(
+                        ui,
+                        Icon::Play,
+                        Vec2::splat(26.0),
+                        palette.panel_elevated,
+                        Stroke::new(1.0_f32, palette.border),
+                        palette.accent,
+                        palette.control_radius(),
+                    )
+                    .on_hover_text("Open")
+                    .clicked()
                 {
                     open_with_system(&task.target);
                 }
@@ -704,7 +886,19 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     let palette = app.palette;
 
     ui.horizontal(|ui| {
-        if !app.library_folder.is_empty() && ui.button(app.i18n.tr("parentFolder")).clicked() {
+        if !app.library_folder.is_empty()
+            && icons::button(
+                ui,
+                Icon::ArrowUp,
+                Vec2::splat(28.0),
+                palette.panel_elevated,
+                Stroke::new(1.0_f32, palette.border),
+                palette.foreground,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("parentFolder"))
+            .clicked()
+        {
             let parent = std::path::Path::new(&app.library_folder)
                 .parent()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -712,13 +906,25 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             app.library_folder = parent;
             app.refresh_library();
         }
+        icons::inline(ui, Icon::Search, 15.0, palette.muted);
         ui.add(
             egui::TextEdit::singleline(&mut app.library_search)
                 .desired_width(240.0)
                 .hint_text(app.i18n.tr("searchLibrary")),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(app.i18n.tr("refresh")).clicked() {
+            if icons::button(
+                ui,
+                Icon::RotateCw,
+                Vec2::splat(28.0),
+                palette.panel_elevated,
+                Stroke::new(1.0_f32, palette.border),
+                palette.foreground,
+                palette.control_radius(),
+            )
+            .on_hover_text(app.i18n.tr("refresh"))
+            .clicked()
+            {
                 app.refresh_library();
             }
             ui.label(
@@ -736,7 +942,21 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     if !dirs.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for dir in dirs {
-                if ui.button(format!("📁 {dir}")).clicked() {
+                if icons::action_button(
+                    ui,
+                    Icon::Folder,
+                    &dir,
+                    28.0,
+                    palette.panel,
+                    palette.panel_elevated,
+                    Stroke::new(1.0_f32, palette.border),
+                    palette.accent,
+                    palette.foreground,
+                    palette.control_radius(),
+                    false,
+                )
+                .clicked()
+                {
                     app.library_folder = if app.library_folder.is_empty() {
                         dir
                     } else {
@@ -765,7 +985,14 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
 
     if files.is_empty() {
         palette.card_frame().show(ui, |ui| {
-            ui.label(RichText::new(app.i18n.tr("noMatches")).color(palette.muted));
+            ui.set_min_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.add_space(24.0);
+                icons::inline(ui, Icon::Film, 28.0, palette.muted);
+                ui.add_space(8.0);
+                ui.label(RichText::new(app.i18n.tr("noMatches")).color(palette.muted));
+                ui.add_space(24.0);
+            });
         });
         return;
     }
@@ -794,7 +1021,7 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                             / (columns as f32))
                             .max(200.0);
 
-                        ui.allocate_ui(Vec2::new(card_width, 190.0), |ui| {
+                        ui.allocate_ui(Vec2::new(card_width, 194.0), |ui| {
                             palette
                                 .card_frame()
                                 .stroke(Stroke::new(1.0_f32, palette.border))
@@ -813,12 +1040,20 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                                             palette.control_radius(),
                                             palette.input,
                                         );
-                                        ui.painter().text(
+                                        let icon_rect = egui::Rect::from_center_size(
                                             rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            if is_media { "▶" } else { "FILE" },
-                                            egui::FontId::proportional(20.0),
+                                            Vec2::splat(26.0),
+                                        );
+                                        icons::paint(
+                                            ui.painter(),
+                                            icon_rect,
+                                            if is_media {
+                                                Icon::Play
+                                            } else {
+                                                Icon::FileText
+                                            },
                                             palette.muted,
+                                            1.6,
                                         );
                                     }
 
@@ -836,25 +1071,51 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                                         .color(palette.muted),
                                     );
                                     ui.horizontal(|ui| {
-                                        if ui.small_button("▶").on_hover_text("Open").clicked() {
+                                        if icons::button(
+                                            ui,
+                                            Icon::Play,
+                                            Vec2::splat(26.0),
+                                            palette.panel_elevated,
+                                            Stroke::new(1.0_f32, palette.border),
+                                            palette.accent,
+                                            palette.control_radius(),
+                                        )
+                                        .on_hover_text("Open")
+                                        .clicked()
+                                        {
                                             open_with_system(&full_path);
                                         }
-                                        if ui
-                                            .small_button(app.i18n.tr("editorTitle"))
-                                            .clicked()
+                                        if icons::button(
+                                            ui,
+                                            Icon::Scissors,
+                                            Vec2::splat(26.0),
+                                            palette.panel_elevated,
+                                            Stroke::new(1.0_f32, palette.border),
+                                            palette.foreground,
+                                            palette.control_radius(),
+                                        )
+                                        .on_hover_text(app.i18n.tr("editorTitle"))
+                                        .clicked()
                                         {
                                             app.editor.input_path = full_path.clone();
                                             app.editor.open_path_input = full_path.clone();
                                             app.trigger_probe(full_path.clone());
-                                            app.view = View::Workspace;
+                                            app.switch_view(View::Workspace);
                                         }
-                                        if ui
-                                            .small_button("⇄")
-                                            .on_hover_text(app.i18n.tr("convertTitle"))
-                                            .clicked()
+                                        if icons::button(
+                                            ui,
+                                            Icon::ArrowLeftRight,
+                                            Vec2::splat(26.0),
+                                            palette.panel_elevated,
+                                            Stroke::new(1.0_f32, palette.border),
+                                            palette.foreground,
+                                            palette.control_radius(),
+                                        )
+                                        .on_hover_text(app.i18n.tr("convertTitle"))
+                                        .clicked()
                                         {
                                             app.convert.input_path = full_path;
-                                            app.view = View::Convert;
+                                            app.switch_view(View::Convert);
                                         }
                                     });
                                 });
@@ -875,14 +1136,37 @@ pub fn draw_convert(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     ui.columns(2, |columns| {
         // Left: file browser
         palette.card_frame().show(&mut columns[0], |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
+                icons::inline(ui, Icon::FolderOpen, 15.0, palette.accent);
                 ui.label(RichText::new(app.i18n.tr("browse")).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(app.i18n.tr("refresh")).clicked() {
+                    if icons::button(
+                        ui,
+                        Icon::RotateCw,
+                        Vec2::splat(26.0),
+                        palette.panel_elevated,
+                        Stroke::new(1.0_f32, palette.border),
+                        palette.foreground,
+                        palette.control_radius(),
+                    )
+                    .on_hover_text(app.i18n.tr("refresh"))
+                    .clicked()
+                    {
                         app.refresh_convert_browse();
                     }
                     if !app.convert.browse.parent_dir.is_empty()
-                        && ui.button(format!("↑ {}", app.i18n.tr("up"))).clicked()
+                        && icons::button(
+                            ui,
+                            Icon::ArrowUp,
+                            Vec2::splat(26.0),
+                            palette.panel_elevated,
+                            Stroke::new(1.0_f32, palette.border),
+                            palette.foreground,
+                            palette.control_radius(),
+                        )
+                        .on_hover_text(app.i18n.tr("up"))
+                        .clicked()
                     {
                         app.convert.browse.current_dir =
                             std::path::PathBuf::from(&app.convert.browse.parent_dir);
@@ -903,7 +1187,22 @@ pub fn draw_convert(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 .show(ui, |ui| {
                     let dirs = app.convert.browse.dirs.clone();
                     for dir in dirs {
-                        if ui.selectable_label(false, format!("📁 {dir}")).clicked() {
+                        if icons::icon_label_button(
+                            ui,
+                            Icon::Folder,
+                            &dir,
+                            28.0,
+                            ui.available_width(),
+                            Color32::TRANSPARENT,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                            Stroke::NONE,
+                            palette.accent,
+                            palette.foreground,
+                            palette.control_radius(),
+                            false,
+                        )
+                        .clicked()
+                        {
                             app.convert.browse.current_dir =
                                 app.convert.browse.current_dir.join(dir);
                             app.refresh_convert_browse();
@@ -915,12 +1214,34 @@ pub fn draw_convert(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                         let size = file["size"].as_u64().unwrap_or(0);
                         let full = media::text_path(&app.convert.browse.current_dir.join(&name));
                         let selected = app.convert.input_path == full;
-                        if ui
-                            .selectable_label(
-                                selected,
-                                format!("{} ({})", name, format_bytes(size)),
-                            )
-                            .clicked()
+                        let label = format!("{name} ({})", format_bytes(size));
+                        if icons::icon_label_button(
+                            ui,
+                            Icon::Film,
+                            &label,
+                            28.0,
+                            ui.available_width(),
+                            if selected {
+                                palette.accent_dim
+                            } else {
+                                Color32::TRANSPARENT
+                            },
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                            if selected {
+                                Stroke::new(1.0_f32, palette.accent)
+                            } else {
+                                Stroke::NONE
+                            },
+                            if selected {
+                                palette.accent
+                            } else {
+                                palette.muted
+                            },
+                            palette.foreground,
+                            palette.control_radius(),
+                            false,
+                        )
+                        .clicked()
                         {
                             app.convert.input_path = full;
                         }
@@ -930,14 +1251,24 @@ pub fn draw_convert(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
 
         // Right: conversion form
         palette.card_frame().show(&mut columns[1], |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(app.i18n.tr("convInput"));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut app.convert.input_path)
-                        .desired_width((ui.available_width() - 90.0).max(120.0))
+                        .desired_width((ui.available_width() - 40.0).max(120.0))
                         .hint_text(app.i18n.tr("convInputPh")),
                 );
-                if ui.button("…").clicked()
+                if icons::button(
+                    ui,
+                    Icon::FolderOpen,
+                    Vec2::splat(28.0),
+                    palette.panel_elevated,
+                    Stroke::new(1.0_f32, palette.border),
+                    palette.foreground,
+                    palette.control_radius(),
+                )
+                .clicked()
                     && let Some(file) = rfd::FileDialog::new().pick_file()
                 {
                     app.convert.input_path = media::text_path(&file);
@@ -983,8 +1314,26 @@ pub fn draw_convert(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                     .hint_text(app.i18n.tr("convOutputPh")),
             );
 
-            ui.add_space(8.0);
-            if theme::primary_button(ui, &palette, app.i18n.tr("convertBtn")).clicked()
+            ui.add_space(10.0);
+            let hover_fill = Color32::from_rgb(
+                palette.accent.r().saturating_sub(14),
+                palette.accent.g().saturating_sub(14),
+                palette.accent.b(),
+            );
+            if icons::action_button(
+                ui,
+                Icon::ArrowLeftRight,
+                app.i18n.tr("convertBtn"),
+                32.0,
+                palette.accent,
+                hover_fill,
+                Stroke::new(1.0_f32, palette.accent),
+                palette.accent_contrast_text(),
+                palette.accent_contrast_text(),
+                palette.control_radius(),
+                true,
+            )
+            .clicked()
                 && preset_count > 0
             {
                 let preset_id =

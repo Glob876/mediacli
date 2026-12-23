@@ -373,6 +373,8 @@ pub struct MediaGuiApp {
     pub palette: Palette,
     pub i18n: I18n,
     pub view: View,
+    pub sidebar_collapsed: bool,
+    pub view_anim_start: Instant,
     pub settings_tab: SettingsTab,
     pub queue_filter: TaskFilter,
 
@@ -457,6 +459,8 @@ impl MediaGuiApp {
             palette,
             i18n,
             view: View::Home,
+            sidebar_collapsed: false,
+            view_anim_start: Instant::now(),
             settings_tab: SettingsTab::General,
             queue_filter: TaskFilter::All,
             download,
@@ -497,6 +501,21 @@ impl MediaGuiApp {
         app.refresh_action_presets();
         app.check_dependencies();
         app
+    }
+
+    pub fn switch_view(&mut self, target: View) {
+        if self.view != target {
+            self.view = target;
+            self.view_anim_start = Instant::now();
+        }
+        match target {
+            View::Library => self.refresh_library(),
+            View::Convert => self.refresh_convert_browse(),
+            View::Workspace => self.refresh_editor_browse(),
+            View::Doctor => self.check_dependencies(),
+            View::Settings => self.settings_draft = self.config.clone(),
+            _ => {}
+        }
     }
 
     pub fn toast(&mut self, message: impl Into<String>, is_error: bool) {

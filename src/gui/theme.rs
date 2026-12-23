@@ -70,6 +70,15 @@ impl Palette {
             Color32::WHITE
         }
     }
+
+    pub fn accent_soft_bg(&self) -> Color32 {
+        let mix = |a: u8, b: u8| ((a as f32) * 0.18 + (b as f32) * 0.82).round() as u8;
+        Color32::from_rgb(
+            mix(self.accent.r(), self.panel.r()),
+            mix(self.accent.g(), self.panel.g()),
+            mix(self.accent.b(), self.panel.b()),
+        )
+    }
 }
 
 pub const ACCENT_SWATCHES: &[(&str, &str)] = &[

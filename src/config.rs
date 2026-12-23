@@ -38,6 +38,7 @@ pub fn defaults() -> Value {
     value["media_presets"] = json!([]);
     value["ffprobe_path"] = json!("");
     value["ffmpeg_path"] = json!("");
+    value["square_corners"] = json!(false);
     value
 }
 

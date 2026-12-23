@@ -1,6 +1,7 @@
 use crate::{
     config,
     gui::{
+        icons::{self, Icon},
         state::{BgMessage, EditorSection, InspectorTab, MediaGuiApp, format_bytes},
         theme,
         views_home::draw_task_card,
@@ -9,15 +10,29 @@ use crate::{
     queue::Task,
     storage,
 };
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use serde_json::{Value, json};
 
 pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     let palette = app.palette;
 
-    // Top toolbar
+    // Top toolbar with Lucide icons
     ui.horizontal_wrapped(|ui| {
-        if ui.button(app.i18n.tr("openMedia")).clicked()
+        let btn_hover = Color32::from_rgb(0x2b, 0x32, 0x3a);
+        if icons::action_button(
+            ui,
+            Icon::FolderOpen,
+            app.i18n.tr("openMedia"),
+            30.0,
+            palette.panel_elevated,
+            btn_hover,
+            Stroke::new(1.0_f32, palette.border),
+            palette.accent,
+            palette.foreground,
+            palette.control_radius(),
+            false,
+        )
+        .clicked()
             && let Some(file) = rfd::FileDialog::new().pick_file()
         {
             let path = media::text_path(&file);
@@ -25,7 +40,20 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             app.editor.open_path_input = path.clone();
             app.trigger_probe(path);
         }
-        if ui.button(app.i18n.tr("importProject")).clicked()
+        if icons::action_button(
+            ui,
+            Icon::FileText,
+            app.i18n.tr("importProject"),
+            30.0,
+            palette.panel_elevated,
+            btn_hover,
+            Stroke::new(1.0_f32, palette.border),
+            palette.muted,
+            palette.foreground,
+            palette.control_radius(),
+            false,
+        )
+        .clicked()
             && let Some(file) = rfd::FileDialog::new()
                 .add_filter("JSON", &["json"])
                 .pick_file()
@@ -53,7 +81,20 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 Err(error) => app.toast(format!("{error}"), true),
             }
         }
-        if ui.button(app.i18n.tr("saveProject")).clicked()
+        if icons::action_button(
+            ui,
+            Icon::Save,
+            app.i18n.tr("saveProject"),
+            30.0,
+            palette.panel_elevated,
+            btn_hover,
+            Stroke::new(1.0_f32, palette.border),
+            palette.muted,
+            palette.foreground,
+            palette.control_radius(),
+            false,
+        )
+        .clicked()
             && let Some(file) = rfd::FileDialog::new()
                 .set_file_name("mediacli-project.json")
                 .save_file()
@@ -70,7 +111,21 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 Err(error) => app.toast(format!("{error}"), true),
             }
         }
-        if ui.button(app.i18n.tr("batchTitle")).clicked() {
+        if icons::action_button(
+            ui,
+            Icon::Package,
+            app.i18n.tr("batchTitle"),
+            30.0,
+            palette.panel_elevated,
+            btn_hover,
+            Stroke::new(1.0_f32, palette.border),
+            palette.muted,
+            palette.foreground,
+            palette.control_radius(),
+            false,
+        )
+        .clicked()
+        {
             app.editor.batch_open = true;
         }
     });
@@ -105,39 +160,65 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
 
     // Main 3-column layout: nav | center | right (inspector & quick add)
     ui.horizontal_top(|ui| {
-        // Section sidebar
+        // Section sidebar with Lucide icons
         ui.vertical(|ui| {
-            ui.set_width(138.0);
+            ui.set_width(164.0);
             let sections = [
-                (EditorSection::File, app.i18n.tr("wsNavFile")),
-                (EditorSection::Video, app.i18n.tr("wsNavVideo")),
-                (EditorSection::Audio, app.i18n.tr("wsNavAudio")),
-                (EditorSection::Cut, app.i18n.tr("wsNavCut")),
-                (EditorSection::Filter, app.i18n.tr("wsNavFilter")),
-                (EditorSection::Subtitles, app.i18n.tr("wsNavSubs")),
-                (EditorSection::Metadata, app.i18n.tr("wsNavMeta")),
-                (EditorSection::Inspector, app.i18n.tr("wsNavInspector")),
+                (EditorSection::File, Icon::Folder, app.i18n.tr("wsNavFile")),
+                (EditorSection::Video, Icon::Film, app.i18n.tr("wsNavVideo")),
+                (EditorSection::Audio, Icon::Music, app.i18n.tr("wsNavAudio")),
+                (EditorSection::Cut, Icon::Scissors, app.i18n.tr("wsNavCut")),
+                (EditorSection::Filter, Icon::Sliders, app.i18n.tr("wsNavFilter")),
+                (EditorSection::Subtitles, Icon::Subtitles, app.i18n.tr("wsNavSubs")),
+                (EditorSection::Metadata, Icon::Tag, app.i18n.tr("wsNavMeta")),
+                (EditorSection::Inspector, Icon::Info, app.i18n.tr("wsNavInspector")),
             ];
-            for (section, label) in sections {
+            for (section, icon, label) in sections {
                 let active = app.editor.section == section;
                 let fill = if active {
                     palette.accent_dim
                 } else {
                     palette.panel
                 };
+                let hover_fill = if active {
+                    palette.accent_dim
+                } else {
+                    palette.panel_elevated
+                };
                 let stroke = if active {
                     Stroke::new(1.0_f32, palette.accent)
                 } else {
                     Stroke::new(1.0_f32, palette.border)
                 };
-                let button = egui::Button::new(label)
-                    .fill(fill)
-                    .stroke(stroke)
-                    .corner_radius(palette.control_radius())
-                    .min_size(Vec2::new(134.0, 28.0));
-                if ui.add(button).clicked() {
+                let icon_color = if active {
+                    palette.accent
+                } else {
+                    palette.muted
+                };
+                let text_color = if active {
+                    palette.foreground
+                } else {
+                    palette.muted
+                };
+                if icons::icon_label_button(
+                    ui,
+                    icon,
+                    label,
+                    32.0,
+                    160.0,
+                    fill,
+                    hover_fill,
+                    stroke,
+                    icon_color,
+                    text_color,
+                    palette.control_radius(),
+                    false,
+                )
+                .clicked()
+                {
                     app.editor.section = section;
                 }
+                ui.add_space(2.0);
             }
         });
 

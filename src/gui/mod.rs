@@ -1,4 +1,5 @@
 mod i18n;
+mod icons;
 mod state;
 mod theme;
 mod views_editor;
@@ -7,11 +8,14 @@ mod views_settings;
 
 use crate::{
     config,
-    gui::state::{MediaGuiApp, View},
+    gui::{
+        icons::Icon,
+        state::{MediaGuiApp, View},
+    },
     queue::Queue,
 };
 use anyhow::{Context, Result};
-use eframe::egui::{self, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use std::time::{Duration, Instant};
 
 pub fn run() -> Result<()> {
@@ -69,86 +73,153 @@ impl eframe::App for MediaGuiApp {
 
         let palette = self.palette;
 
+        // Smooth sidebar collapse animation.
+        let target_sidebar_width = if self.sidebar_collapsed { 60.0 } else { 208.0 };
+        let sidebar_width = context.animate_value_with_time(
+            egui::Id::new("mediagui_sidebar_width"),
+            target_sidebar_width,
+            0.22,
+        );
+        let icon_only = sidebar_width < 118.0;
+
+        // Smooth view transition animation (fade + slight vertical slide).
+        let transition_duration = 0.22_f32;
+        let elapsed = self.view_anim_start.elapsed().as_secs_f32();
+        let raw_t = (elapsed / transition_duration).clamp(0.0, 1.0);
+        let eased_t = 1.0 - (1.0 - raw_t).powi(3);
+        if raw_t < 1.0 {
+            context.request_repaint();
+        }
+
         // Left navigation sidebar
         egui::SidePanel::left("mediagui_sidebar")
             .resizable(false)
-            .exact_width(196.0)
+            .exact_width(sidebar_width)
             .frame(
                 egui::Frame::NONE
                     .fill(palette.panel)
                     .stroke(Stroke::new(1.0_f32, palette.border))
-                    .inner_margin(egui::Margin::same(10)),
+                    .inner_margin(egui::Margin::symmetric(10, 12)),
             )
             .show(context, |ui| {
+                // Brand header (no square badge) + collapse button
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("▣")
-                            .size(16.0)
-                            .color(palette.accent),
-                    );
-                    ui.label(
-                        RichText::new("MediaGUI")
-                            .size(15.0)
-                            .strong()
-                            .color(palette.foreground),
-                    );
-                    ui.label(
-                        RichText::new("2.0")
-                            .small()
-                            .color(palette.muted),
-                    );
+                    if !icon_only {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("MediaGUI")
+                                .size(15.5)
+                                .strong()
+                                .color(palette.foreground),
+                        );
+                        ui.label(RichText::new("2.0").small().color(palette.muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icons::button(
+                                ui,
+                                Icon::PanelLeftClose,
+                                Vec2::splat(28.0),
+                                Color32::TRANSPARENT,
+                                Stroke::NONE,
+                                palette.muted,
+                                palette.control_radius(),
+                            )
+                            .on_hover_text("Collapse menu")
+                            .clicked()
+                            {
+                                self.sidebar_collapsed = true;
+                            }
+                        });
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            if icons::button(
+                                ui,
+                                Icon::PanelLeftOpen,
+                                Vec2::splat(34.0),
+                                Color32::TRANSPARENT,
+                                Stroke::NONE,
+                                palette.muted,
+                                palette.control_radius(),
+                            )
+                            .on_hover_text("Expand menu")
+                            .clicked()
+                            {
+                                self.sidebar_collapsed = false;
+                            }
+                        });
+                    }
                 });
-                ui.add_space(12.0);
+
+                ui.add_space(14.0);
 
                 let nav_items = [
-                    (View::Home, self.i18n.tr("slotsTitle").to_string()),
-                    (View::Queue, self.i18n.tr("taskQueue").to_string()),
-                    (View::Library, self.i18n.tr("libraryTitle").to_string()),
-                    (View::Workspace, self.i18n.tr("editorTitle").to_string()),
-                    (View::Convert, self.i18n.tr("convertTitle").to_string()),
-                    (View::Presets, self.i18n.tr("presetsTitle").to_string()),
+                    (View::Home, Icon::Download, self.i18n.tr("slotsTitle").to_string()),
+                    (View::Queue, Icon::Activity, self.i18n.tr("taskQueue").to_string()),
+                    (View::Library, Icon::Film, self.i18n.tr("libraryTitle").to_string()),
+                    (View::Workspace, Icon::Scissors, self.i18n.tr("editorTitle").to_string()),
+                    (
+                        View::Convert,
+                        Icon::ArrowLeftRight,
+                        self.i18n.tr("convertTitle").to_string(),
+                    ),
+                    (View::Presets, Icon::Layers, self.i18n.tr("presetsTitle").to_string()),
                 ];
-                for (target, label) in nav_items {
-                    if nav_button(ui, &palette, &label, self.view == target).clicked() {
-                        self.view = target;
-                        if target == View::Library {
-                            self.refresh_library();
-                        } else if target == View::Convert {
-                            self.refresh_convert_browse();
-                        } else if target == View::Workspace {
-                            self.refresh_editor_browse();
-                        }
+
+                let row_width = ui.available_width();
+                for (target, icon, label) in nav_items {
+                    if sidebar_nav_button(ui, &palette, icon, &label, row_width, self.view == target, icon_only)
+                        .clicked()
+                    {
+                        self.switch_view(target);
                     }
+                    ui.add_space(2.0);
                 }
 
-                if nav_button(ui, &palette, self.i18n.tr("historyNav"), self.history_open).clicked()
+                ui.add_space(2.0);
+                let history_label = self.i18n.tr("historyNav").to_string();
+                if sidebar_nav_button(
+                    ui,
+                    &palette,
+                    Icon::Clock,
+                    &history_label,
+                    row_width,
+                    self.history_open,
+                    icon_only,
+                )
+                .clicked()
                 {
                     self.refresh_history();
                     self.history_open = !self.history_open;
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    if nav_button(
+                    let settings_label = self.i18n.tr("settingsTitle").to_string();
+                    if sidebar_nav_button(
                         ui,
                         &palette,
-                        self.i18n.tr("settingsTitle"),
+                        Icon::Settings,
+                        &settings_label,
+                        row_width,
                         self.view == View::Settings,
+                        icon_only,
                     )
                     .clicked()
                     {
-                        self.settings_draft = self.config.clone();
-                        self.view = View::Settings;
+                        self.switch_view(View::Settings);
                     }
-                    if nav_button(
+                    ui.add_space(2.0);
+                    let doctor_label = self.i18n.tr("systemTitle").to_string();
+                    if sidebar_nav_button(
                         ui,
                         &palette,
-                        self.i18n.tr("systemTitle"),
+                        Icon::Cpu,
+                        &doctor_label,
+                        row_width,
                         self.view == View::Doctor,
+                        icon_only,
                     )
                     .clicked()
                     {
-                        self.view = View::Doctor;
-                        self.check_dependencies();
+                        self.switch_view(View::Doctor);
                     }
                 });
             });
@@ -158,11 +229,15 @@ impl eframe::App for MediaGuiApp {
             .frame(
                 egui::Frame::NONE
                     .fill(palette.background)
-                    .inner_margin(egui::Margin::same(16)),
+                    .inner_margin(egui::Margin::symmetric(22, 16)),
             )
             .show(context, |ui| {
-                // Header
+                // Header aligned to exact full width
                 ui.horizontal(|ui| {
+                    ui.set_min_height(32.0);
+                    let title_icon = view_icon(self.view);
+                    icons::inline(ui, title_icon, 19.0, palette.accent);
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(self.i18n.tr(self.view.title_key()))
                             .size(21.0)
@@ -170,14 +245,34 @@ impl eframe::App for MediaGuiApp {
                             .color(palette.foreground),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let cmd_text = format!("{}  Shift+P", self.i18n.tr("paletteTitle"));
-                        if ui.button(cmd_text).clicked() {
+                        let cmd_label = format!("{}  Shift+P", self.i18n.tr("paletteTitle"));
+                        if icons::action_button(
+                            ui,
+                            Icon::Search,
+                            &cmd_label,
+                            30.0,
+                            palette.panel_elevated,
+                            Color32::from_rgb(0x2b, 0x32, 0x3a),
+                            Stroke::new(1.0_f32, palette.border),
+                            palette.muted,
+                            palette.foreground,
+                            palette.control_radius(),
+                            false,
+                        )
+                        .clicked()
+                        {
                             self.palette_open = !self.palette_open;
                             self.palette_query.clear();
                         }
                     });
                 });
-                ui.add_space(10.0);
+
+                ui.add_space(12.0);
+
+                // Animated transition container (slight vertical slide + opacity fade)
+                let slide_offset = (1.0 - eased_t) * 10.0;
+                ui.add_space(slide_offset);
+                ui.multiply_opacity(eased_t);
 
                 egui::ScrollArea::vertical()
                     .id_salt("main_view_scroll")
@@ -231,38 +326,73 @@ impl eframe::App for MediaGuiApp {
     }
 }
 
-fn nav_button(
+fn view_icon(view: View) -> Icon {
+    match view {
+        View::Home => Icon::Download,
+        View::Queue => Icon::Activity,
+        View::Library => Icon::Film,
+        View::Workspace => Icon::Scissors,
+        View::Convert => Icon::ArrowLeftRight,
+        View::Presets => Icon::Layers,
+        View::Doctor => Icon::Cpu,
+        View::Settings => Icon::Settings,
+    }
+}
+
+fn sidebar_nav_button(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    icon: Icon,
     label: &str,
+    width: f32,
     active: bool,
+    icon_only: bool,
 ) -> egui::Response {
     let fill = if active {
-        palette.accent_dim
+        palette.accent_soft_bg()
     } else {
-        egui::Color32::TRANSPARENT
+        Color32::TRANSPARENT
+    };
+    let hover_fill = if active {
+        palette.accent_soft_bg()
+    } else {
+        palette.panel_elevated
     };
     let stroke = if active {
         Stroke::new(1.0_f32, palette.accent)
     } else {
         Stroke::NONE
     };
+    let icon_color = if active {
+        palette.accent
+    } else {
+        palette.muted
+    };
     let text_color = if active {
         palette.foreground
     } else {
         palette.muted
     };
-    let button = egui::Button::new(RichText::new(label).color(text_color))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(palette.control_radius())
-        .min_size(Vec2::new(ui.available_width(), 30.0));
-    ui.add(button)
+    icons::icon_label_button(
+        ui,
+        icon,
+        label,
+        34.0,
+        width,
+        fill,
+        hover_fill,
+        stroke,
+        icon_color,
+        text_color,
+        palette.control_radius(),
+        icon_only,
+    )
 }
 
 fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
     let mut open_palette = false;
     let mut open_history = false;
+    let mut toggle_sidebar = false;
     let mut close_modals = false;
 
     context.input(|input| {
@@ -274,6 +404,9 @@ fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
         }
         if input.modifiers.shift && input.key_pressed(egui::Key::H) {
             open_history = true;
+        }
+        if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::B) {
+            toggle_sidebar = true;
         }
         if input.key_pressed(egui::Key::Escape) {
             close_modals = true;
@@ -287,6 +420,9 @@ fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
     if open_history && !context.wants_keyboard_input() {
         app.refresh_history();
         app.history_open = !app.history_open;
+    }
+    if toggle_sidebar && !context.wants_keyboard_input() {
+        app.sidebar_collapsed = !app.sidebar_collapsed;
     }
     if close_modals {
         app.palette_open = false;
