@@ -136,8 +136,16 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     if app.editor.input_path.trim().is_empty() {
         palette.card_frame().show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(app.i18n.tr("wsEmptyTitle")).size(16.0).strong());
-                ui.label(RichText::new(app.i18n.tr("wsEmptyHint")).small().color(palette.muted));
+                ui.label(
+                    RichText::new(app.i18n.tr("wsEmptyTitle"))
+                        .size(16.0)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new(app.i18n.tr("wsEmptyHint"))
+                        .small()
+                        .color(palette.muted),
+                );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add(
@@ -168,10 +176,22 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 (EditorSection::Video, Icon::Film, app.i18n.tr("wsNavVideo")),
                 (EditorSection::Audio, Icon::Music, app.i18n.tr("wsNavAudio")),
                 (EditorSection::Cut, Icon::Scissors, app.i18n.tr("wsNavCut")),
-                (EditorSection::Filter, Icon::Sliders, app.i18n.tr("wsNavFilter")),
-                (EditorSection::Subtitles, Icon::Subtitles, app.i18n.tr("wsNavSubs")),
+                (
+                    EditorSection::Filter,
+                    Icon::Sliders,
+                    app.i18n.tr("wsNavFilter"),
+                ),
+                (
+                    EditorSection::Subtitles,
+                    Icon::Subtitles,
+                    app.i18n.tr("wsNavSubs"),
+                ),
                 (EditorSection::Metadata, Icon::Tag, app.i18n.tr("wsNavMeta")),
-                (EditorSection::Inspector, Icon::Info, app.i18n.tr("wsNavInspector")),
+                (
+                    EditorSection::Inspector,
+                    Icon::Info,
+                    app.i18n.tr("wsNavInspector"),
+                ),
             ];
             for (section, icon, label) in sections {
                 let active = app.editor.section == section;
@@ -256,7 +276,9 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                         for (index, op) in app.editor.operations.iter().enumerate() {
                             palette.recessed_frame().show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&op.kind).strong().color(palette.accent));
+                                    ui.label(
+                                        RichText::new(&op.kind).strong().color(palette.accent),
+                                    );
                                     if index > 0 && ui.small_button("↑").clicked() {
                                         move_up = Some(index);
                                     }
@@ -368,8 +390,9 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             ui.add_space(8.0);
 
             // Active editor section
-            palette.card_frame().show(ui, |ui| {
-                match app.editor.section {
+            palette
+                .card_frame()
+                .show(ui, |ui| match app.editor.section {
                     EditorSection::File => draw_section_file(app, ui),
                     EditorSection::Video => draw_section_video(app, ui),
                     EditorSection::Audio => draw_section_audio(app, ui),
@@ -378,8 +401,7 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                     EditorSection::Subtitles => draw_section_subs(app, ui),
                     EditorSection::Metadata => draw_section_meta(app, ui),
                     EditorSection::Inspector => draw_section_inspector(app, ui),
-                }
-            });
+                });
 
             ui.add_space(8.0);
 
@@ -388,7 +410,11 @@ pub fn draw_workspace(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                 .queue
                 .list()
                 .into_iter()
-                .filter(|task| task.title.starts_with("Pipeline") || task.title == "Ranges" || task.title == "Batch")
+                .filter(|task| {
+                    task.title.starts_with("Pipeline")
+                        || task.title == "Ranges"
+                        || task.title == "Batch"
+                })
                 .rev()
                 .take(5)
                 .collect();
@@ -685,8 +711,14 @@ fn draw_section_cut(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     });
     if ui.button(app.i18n.tr("wsApplyAspect")).clicked() {
         let mut parts = app.editor.aspect_ratio.split(':');
-        let ratio_w = parts.next().and_then(|v| v.parse::<i64>().ok()).unwrap_or(16);
-        let ratio_h = parts.next().and_then(|v| v.parse::<i64>().ok()).unwrap_or(9);
+        let ratio_w = parts
+            .next()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(16);
+        let ratio_h = parts
+            .next()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(9);
         app.editor.operations.push(media::operation(
             "aspect",
             json!({
@@ -999,8 +1031,10 @@ fn draw_action_presets_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
                 if app.editor.action_preset_selected >= count {
                     app.editor.action_preset_selected = 0;
                 }
-                let selected_name =
-                    config::string(&app.editor.action_presets[app.editor.action_preset_selected], "name");
+                let selected_name = config::string(
+                    &app.editor.action_presets[app.editor.action_preset_selected],
+                    "name",
+                );
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("action_preset_combo")
                         .selected_text(selected_name)
@@ -1014,9 +1048,9 @@ fn draw_action_presets_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
                             }
                         });
                     if ui.button(app.i18n.tr("applyPreset")).clicked() {
-                        let ops_val =
-                            app.editor.action_presets[app.editor.action_preset_selected]["operations"]
-                                .clone();
+                        let ops_val = app.editor.action_presets[app.editor.action_preset_selected]
+                            ["operations"]
+                            .clone();
                         if let Ok(ops) = serde_json::from_value::<Vec<media::Operation>>(ops_val) {
                             app.editor.operations = ops;
                             app.editor.action_presets_open = false;
@@ -1073,7 +1107,11 @@ fn draw_batch_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
         .resizable(true)
         .default_width(560.0)
         .show(context, |ui| {
-            ui.label(RichText::new(app.i18n.tr("batchHint")).small().color(palette.muted));
+            ui.label(
+                RichText::new(app.i18n.tr("batchHint"))
+                    .small()
+                    .color(palette.muted),
+            );
             if ui.button(app.i18n.tr("openMedia")).clicked()
                 && let Some(files) = rfd::FileDialog::new().pick_files()
             {
@@ -1091,9 +1129,7 @@ fn draw_batch_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
             );
             ui.horizontal(|ui| {
                 ui.label(app.i18n.tr("batchDestination"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.editor.batch_dir).desired_width(260.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut app.editor.batch_dir).desired_width(260.0));
                 if ui.button(app.i18n.tr("chooseFolder")).clicked()
                     && let Some(folder) = rfd::FileDialog::new().pick_folder()
                 {
@@ -1106,7 +1142,10 @@ fn draw_batch_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
                     egui::TextEdit::singleline(&mut app.editor.batch_template).desired_width(260.0),
                 );
             });
-            ui.checkbox(&mut app.editor.batch_skip_invalid, app.i18n.tr("skipInvalid"));
+            ui.checkbox(
+                &mut app.editor.batch_skip_invalid,
+                app.i18n.tr("skipInvalid"),
+            );
 
             if !app.editor.batch_report.is_empty() {
                 palette.recessed_frame().show(ui, |ui| {
@@ -1142,8 +1181,7 @@ fn draw_batch_dialog(app: &mut MediaGuiApp, context: &egui::Context) {
                         Ok((report, plans)) => {
                             let valid = report["valid_count"].as_u64().unwrap_or(0);
                             let invalid = report["invalid_count"].as_u64().unwrap_or(0);
-                            app.editor.batch_report =
-                                format!("Valid: {valid}, Invalid: {invalid}");
+                            app.editor.batch_report = format!("Valid: {valid}, Invalid: {invalid}");
                             if run_export && (invalid == 0 || app.editor.batch_skip_invalid) {
                                 let group = format!("batch_{}", media::timestamp());
                                 let mut queued = 0usize;

@@ -104,10 +104,22 @@ pub enum InspectorTab {
 pub enum BgMessage {
     Dependencies(Value),
     YtDlpUpdated(Result<String, String>),
-    ToolChecked { name: String, result: String, ok: bool },
-    ProbeResult { path: String, result: Result<Value, String> },
+    ToolChecked {
+        name: String,
+        result: String,
+        ok: bool,
+    },
+    ProbeResult {
+        path: String,
+        result: Result<Value, String>,
+    },
     WaveformResult(Result<Value, String>),
-    ThumbnailReady { path: String, width: usize, height: usize, rgba: Vec<u8> },
+    ThumbnailReady {
+        path: String,
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
     PreviewReady(Result<String, String>),
 }
 
@@ -536,7 +548,8 @@ impl MediaGuiApp {
         let square = config::boolean(&self.config, "square_corners");
         self.palette = Palette::from_config(&accent, square);
         crate::gui::theme::apply_visuals(context, &self.palette);
-        self.i18n.set_language(&config::string(&self.config, "language"));
+        self.i18n
+            .set_language(&config::string(&self.config, "language"));
     }
 
     pub fn refresh_library(&mut self) {
@@ -756,10 +769,8 @@ impl MediaGuiApp {
                     rgba,
                 } => {
                     self.thumbs_in_flight.remove(&path);
-                    let color_image = eframe::egui::ColorImage::from_rgba_unmultiplied(
-                        [width, height],
-                        &rgba,
-                    );
+                    let color_image =
+                        eframe::egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
                     let handle = context.load_texture(
                         format!("thumb:{path}"),
                         color_image,
@@ -795,10 +806,7 @@ fn browse_from_json(current: PathBuf, listing: Value) -> BrowseState {
         .flatten()
         .filter_map(|item| item.as_str().map(str::to_string))
         .collect();
-    let files = listing["files"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let files = listing["files"].as_array().cloned().unwrap_or_default();
     BrowseState {
         current_dir: path,
         parent_dir,

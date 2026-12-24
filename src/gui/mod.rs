@@ -152,22 +152,50 @@ impl eframe::App for MediaGuiApp {
                 ui.add_space(14.0);
 
                 let nav_items = [
-                    (View::Home, Icon::Download, self.i18n.tr("slotsTitle").to_string()),
-                    (View::Queue, Icon::Activity, self.i18n.tr("taskQueue").to_string()),
-                    (View::Library, Icon::Film, self.i18n.tr("libraryTitle").to_string()),
-                    (View::Workspace, Icon::Scissors, self.i18n.tr("editorTitle").to_string()),
+                    (
+                        View::Home,
+                        Icon::Download,
+                        self.i18n.tr("slotsTitle").to_string(),
+                    ),
+                    (
+                        View::Queue,
+                        Icon::Activity,
+                        self.i18n.tr("taskQueue").to_string(),
+                    ),
+                    (
+                        View::Library,
+                        Icon::Film,
+                        self.i18n.tr("libraryTitle").to_string(),
+                    ),
+                    (
+                        View::Workspace,
+                        Icon::Scissors,
+                        self.i18n.tr("editorTitle").to_string(),
+                    ),
                     (
                         View::Convert,
                         Icon::ArrowLeftRight,
                         self.i18n.tr("convertTitle").to_string(),
                     ),
-                    (View::Presets, Icon::Layers, self.i18n.tr("presetsTitle").to_string()),
+                    (
+                        View::Presets,
+                        Icon::Layers,
+                        self.i18n.tr("presetsTitle").to_string(),
+                    ),
                 ];
 
                 let row_width = ui.available_width();
                 for (target, icon, label) in nav_items {
-                    if sidebar_nav_button(ui, &palette, icon, &label, row_width, self.view == target, icon_only)
-                        .clicked()
+                    if sidebar_nav_button(
+                        ui,
+                        &palette,
+                        icon,
+                        &label,
+                        row_width,
+                        self.view == target,
+                        icon_only,
+                    )
+                    .clicked()
                     {
                         self.switch_view(target);
                     }
@@ -311,13 +339,11 @@ impl eframe::App for MediaGuiApp {
                             .corner_radius(palette.surface_radius())
                             .inner_margin(egui::Margin::symmetric(12, 8))
                             .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(&toast.message).color(if toast.is_error {
-                                        palette.danger
-                                    } else {
-                                        palette.foreground
-                                    }),
-                                );
+                                ui.label(RichText::new(&toast.message).color(if toast.is_error {
+                                    palette.danger
+                                } else {
+                                    palette.foreground
+                                }));
                             });
                         ui.add_space(4.0);
                     }

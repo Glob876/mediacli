@@ -1,6 +1,5 @@
 use crate::{
-    config,
-    download,
+    config, download,
     gui::{
         icons::{self, Icon},
         state::{MediaGuiApp, TaskFilter, View, format_bytes, localized_field, open_with_system},
@@ -188,8 +187,12 @@ pub fn draw_home(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         icons::inline(ui, Icon::Activity, 14.0, palette.muted);
         ui.label(
-            RichText::new(format!("{} ({})", app.i18n.tr("slotsTitle"), all_tasks.len()))
-                .color(palette.muted),
+            RichText::new(format!(
+                "{} ({})",
+                app.i18n.tr("slotsTitle"),
+                all_tasks.len()
+            ))
+            .color(palette.muted),
         );
         draw_filter_combo(app, ui, "dl_filter_combo", true);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -320,11 +323,8 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
             egui::ComboBox::from_id_salt("dl_saved_preset_combo")
                 .selected_text(current_name)
                 .show_ui(ui, |ui| {
-                    let _ = ui.selectable_value(
-                        &mut app.download.saved_preset_id,
-                        String::new(),
-                        "—",
-                    );
+                    let _ =
+                        ui.selectable_value(&mut app.download.saved_preset_id, String::new(), "—");
                     for preset in &saved_presets {
                         let id = config::string(preset, "id");
                         let name = config::string(preset, "name");
@@ -399,11 +399,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                     .width(110.0)
                     .show_ui(ui, |ui| {
                         for codec in ["auto", "av1", "vp9", "hevc", "h264"] {
-                            ui.selectable_value(
-                                &mut app.download.vcodec,
-                                codec.to_string(),
-                                codec,
-                            );
+                            ui.selectable_value(&mut app.download.vcodec, codec.to_string(), codec);
                         }
                     });
                 ui.label(app.i18n.tr("presetFps"));
@@ -454,11 +450,7 @@ fn draw_download_options_panel(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                     .width(90.0)
                     .show_ui(ui, |ui| {
                         for q in ["0", "2", "5", "9"] {
-                            ui.selectable_value(
-                                &mut app.download.audio_quality,
-                                q.to_string(),
-                                q,
-                            );
+                            ui.selectable_value(&mut app.download.audio_quality, q.to_string(), q);
                         }
                     });
             });
@@ -1047,11 +1039,7 @@ pub fn draw_library(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                                         icons::paint(
                                             ui.painter(),
                                             icon_rect,
-                                            if is_media {
-                                                Icon::Play
-                                            } else {
-                                                Icon::FileText
-                                            },
+                                            if is_media { Icon::Play } else { Icon::FileText },
                                             palette.muted,
                                             1.6,
                                         );

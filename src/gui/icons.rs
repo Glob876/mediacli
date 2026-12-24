@@ -211,7 +211,14 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             ]);
         }
         Icon::FolderOpen => {
-            polyline(&[(3.0, 18.0), (3.0, 6.0), (9.5, 6.0), (11.5, 8.5), (19.5, 8.5), (19.5, 11.0)]);
+            polyline(&[
+                (3.0, 18.0),
+                (3.0, 6.0),
+                (9.5, 6.0),
+                (11.5, 8.5),
+                (19.5, 8.5),
+                (19.5, 11.0),
+            ]);
             closed(&[(3.0, 19.0), (6.0, 11.5), (22.0, 11.5), (19.0, 19.0)]);
         }
         Icon::ArrowUp => {
@@ -222,12 +229,25 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             polyline(&[(5.0, 12.5), (10.0, 17.5), (19.5, 6.5)]);
         }
         Icon::Save => {
-            closed(&[(4.0, 4.0), (17.0, 4.0), (20.0, 7.0), (20.0, 20.0), (4.0, 20.0)]);
+            closed(&[
+                (4.0, 4.0),
+                (17.0, 4.0),
+                (20.0, 7.0),
+                (20.0, 20.0),
+                (4.0, 20.0),
+            ]);
             rect_stroke(8.0, 4.0, 7.0, 5.0, 0.5);
             rect_stroke(7.0, 13.0, 10.0, 7.0, 0.5);
         }
         Icon::Package => {
-            closed(&[(12.0, 2.5), (21.0, 7.2), (21.0, 16.8), (12.0, 21.5), (3.0, 16.8), (3.0, 7.2)]);
+            closed(&[
+                (12.0, 2.5),
+                (21.0, 7.2),
+                (21.0, 16.8),
+                (12.0, 21.5),
+                (3.0, 16.8),
+                (3.0, 7.2),
+            ]);
             polyline(&[(3.0, 7.2), (12.0, 12.0), (21.0, 7.2)]);
             line(12.0, 12.0, 12.0, 21.5);
         }
@@ -253,7 +273,13 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             line(15.5, 15.0, 17.0, 15.0);
         }
         Icon::Tag => {
-            closed(&[(3.5, 4.0), (11.5, 4.0), (20.5, 13.0), (13.0, 20.5), (3.5, 11.5)]);
+            closed(&[
+                (3.5, 4.0),
+                (11.5, 4.0),
+                (20.5, 13.0),
+                (13.0, 20.5),
+                (3.5, 11.5),
+            ]);
             circle(8.2, 8.5, 1.4);
         }
         Icon::Info => {
@@ -280,10 +306,22 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
         Icon::Image => {
             rect_stroke(3.0, 4.0, 18.0, 16.0, 2.0);
             circle(8.5, 9.5, 1.8);
-            polyline(&[(4.0, 18.0), (10.0, 12.5), (14.5, 16.5), (17.0, 14.0), (20.5, 17.5)]);
+            polyline(&[
+                (4.0, 18.0),
+                (10.0, 12.5),
+                (14.5, 16.5),
+                (17.0, 14.0),
+                (20.5, 17.5),
+            ]);
         }
         Icon::FileText => {
-            closed(&[(5.0, 3.0), (14.0, 3.0), (19.0, 8.0), (19.0, 21.0), (5.0, 21.0)]);
+            closed(&[
+                (5.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (5.0, 21.0),
+            ]);
             polyline(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
             line(8.5, 12.5, 15.5, 12.5);
             line(8.5, 16.0, 14.0, 16.0);
@@ -301,7 +339,13 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             line(4.5, 19.5, 10.5, 13.5);
         }
         Icon::Edit => {
-            closed(&[(4.0, 20.0), (5.0, 15.0), (16.0, 4.0), (20.0, 8.0), (9.0, 19.0)]);
+            closed(&[
+                (4.0, 20.0),
+                (5.0, 15.0),
+                (16.0, 4.0),
+                (20.0, 8.0),
+                (9.0, 19.0),
+            ]);
             line(13.5, 6.5, 17.5, 10.5);
         }
     }
@@ -361,11 +405,7 @@ pub fn icon_label_button(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     if ui.is_rect_visible(rect) {
-        let actual_fill = if response.hovered() {
-            hover_fill
-        } else {
-            fill
-        };
+        let actual_fill = if response.hovered() { hover_fill } else { fill };
         ui.painter()
             .rect(rect, radius, actual_fill, stroke, egui::StrokeKind::Inside);
         if icon_only {
@@ -419,11 +459,7 @@ pub fn action_button(
     let width = padding_x * 2.0 + icon_size + gap + galley.size().x;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     if ui.is_rect_visible(rect) {
-        let actual_fill = if response.hovered() {
-            hover_fill
-        } else {
-            fill
-        };
+        let actual_fill = if response.hovered() { hover_fill } else { fill };
         ui.painter()
             .rect(rect, radius, actual_fill, stroke, egui::StrokeKind::Inside);
         let icon_center = Pos2::new(rect.left() + padding_x + icon_size * 0.5, rect.center().y);

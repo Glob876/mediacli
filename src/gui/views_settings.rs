@@ -5,8 +5,7 @@ use crate::{
         state::{MediaGuiApp, PresetTab, SettingsTab, View},
         theme,
     },
-    media,
-    storage,
+    media, storage,
 };
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use serde_json::json;
@@ -19,11 +18,27 @@ pub fn draw_settings(app: &mut MediaGuiApp, ui: &mut egui::Ui, context: &egui::C
         ui.vertical(|ui| {
             ui.set_width(186.0);
             let tabs = [
-                (SettingsTab::General, Icon::Settings, app.i18n.tr("setTabGen")),
+                (
+                    SettingsTab::General,
+                    Icon::Settings,
+                    app.i18n.tr("setTabGen"),
+                ),
                 (SettingsTab::Codecs, Icon::Film, app.i18n.tr("setTabCodecs")),
-                (SettingsTab::Network, Icon::Activity, app.i18n.tr("setTabNet")),
-                (SettingsTab::Tools, Icon::Terminal, app.i18n.tr("setTabTools")),
-                (SettingsTab::Interface, Icon::Sparkles, app.i18n.tr("setTabIface")),
+                (
+                    SettingsTab::Network,
+                    Icon::Activity,
+                    app.i18n.tr("setTabNet"),
+                ),
+                (
+                    SettingsTab::Tools,
+                    Icon::Terminal,
+                    app.i18n.tr("setTabTools"),
+                ),
+                (
+                    SettingsTab::Interface,
+                    Icon::Sparkles,
+                    app.i18n.tr("setTabIface"),
+                ),
             ];
             for (tab, icon, label) in tabs {
                 let active = app.settings_tab == tab;
@@ -955,15 +970,42 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
     let mut open = app.palette_open;
 
     let commands: Vec<(String, ViewAction)> = vec![
-        (app.i18n.tr("slotsTitle").to_string(), ViewAction::Switch(View::Home)),
-        (app.i18n.tr("taskQueue").to_string(), ViewAction::Switch(View::Queue)),
-        (app.i18n.tr("libraryTitle").to_string(), ViewAction::Switch(View::Library)),
-        (app.i18n.tr("editorTitle").to_string(), ViewAction::Switch(View::Workspace)),
-        (app.i18n.tr("convertTitle").to_string(), ViewAction::Switch(View::Convert)),
-        (app.i18n.tr("presetsTitle").to_string(), ViewAction::Switch(View::Presets)),
-        (app.i18n.tr("systemTitle").to_string(), ViewAction::Switch(View::Doctor)),
-        (app.i18n.tr("settingsTitle").to_string(), ViewAction::Switch(View::Settings)),
-        (app.i18n.tr("historyNav").to_string(), ViewAction::OpenHistory),
+        (
+            app.i18n.tr("slotsTitle").to_string(),
+            ViewAction::Switch(View::Home),
+        ),
+        (
+            app.i18n.tr("taskQueue").to_string(),
+            ViewAction::Switch(View::Queue),
+        ),
+        (
+            app.i18n.tr("libraryTitle").to_string(),
+            ViewAction::Switch(View::Library),
+        ),
+        (
+            app.i18n.tr("editorTitle").to_string(),
+            ViewAction::Switch(View::Workspace),
+        ),
+        (
+            app.i18n.tr("convertTitle").to_string(),
+            ViewAction::Switch(View::Convert),
+        ),
+        (
+            app.i18n.tr("presetsTitle").to_string(),
+            ViewAction::Switch(View::Presets),
+        ),
+        (
+            app.i18n.tr("systemTitle").to_string(),
+            ViewAction::Switch(View::Doctor),
+        ),
+        (
+            app.i18n.tr("settingsTitle").to_string(),
+            ViewAction::Switch(View::Settings),
+        ),
+        (
+            app.i18n.tr("historyNav").to_string(),
+            ViewAction::OpenHistory,
+        ),
         (app.i18n.tr("refresh").to_string(), ViewAction::RefreshAll),
     ];
 
