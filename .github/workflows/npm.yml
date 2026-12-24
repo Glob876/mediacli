@@ -192,6 +192,7 @@ jobs:
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis -y --no-progress
             if (Test-Path "C:\Program Files (x86)\NSIS") {
+              $env:Path = "C:\Program Files (x86)\NSIS;$env:Path"
               "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
             }
           }

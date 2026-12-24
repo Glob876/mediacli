@@ -24,7 +24,6 @@
   },
   "os": [
     "linux",
-    "darwin",
     "win32"
   ],
   "cpu": [
@@ -44,8 +43,6 @@
   "optionalDependencies": {
     "@glob876/mediacli-linux-x64": "1.2.0",
     "@glob876/mediacli-linux-arm64": "1.2.0",
-    "@glob876/mediacli-darwin-x64": "1.2.0",
-    "@glob876/mediacli-darwin-arm64": "1.2.0",
     "@glob876/mediacli-win32-x64": "1.2.0",
     "@glob876/mediacli-win32-arm64": "1.2.0"
   }
