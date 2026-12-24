@@ -2,8 +2,8 @@
   "linux-x64": {
     "files": [
       {
-        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-11-07-23-13/ffmpeg-N-128606-gcaa98b4938-linux64-gpl.tar.xz",
-        "sha256": "cf08948fae1bc01a74c9c74198213253922b34ccb3c97dcfc4618123c54f4988",
+        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-12-23-20-07/ffmpeg-N-130654-g60d0ee1d1e-linux64-gpl.tar.xz",
+        "sha256": "655fedb21033f96b41ba31fbb8f94292cfeedc5ba0a0eda06029b6f60b58f9fe",
         "format": "archive",
         "tools": [
           "ffmpeg",
@@ -20,14 +20,14 @@
         ]
       }
     ],
-    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-11-07-23-13",
+    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-12-23-20-07",
     "deno_release": "https://github.com/denoland/deno/releases/tag/v2.9.8"
   },
   "linux-arm64": {
     "files": [
       {
-        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-11-07-23-13/ffmpeg-N-128606-gcaa98b4938-linuxarm64-gpl.tar.xz",
-        "sha256": "552b5c3ee564e507a42d2da6371e2b6858ef06e87f3d9b906b0aa0a5c4b2eaba",
+        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-12-23-20-07/ffmpeg-N-130654-g60d0ee1d1e-linuxarm64-gpl.tar.xz",
+        "sha256": "e1686797031e1303d123a9c7577b8120ca9c87772ee72977fadd54763029f19a",
         "format": "archive",
         "tools": [
           "ffmpeg",
@@ -44,14 +44,14 @@
         ]
       }
     ],
-    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-11-07-23-13",
+    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-12-23-20-07",
     "deno_release": "https://github.com/denoland/deno/releases/tag/v2.9.8"
   },
   "win32-x64": {
     "files": [
       {
-        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-11-07-23-13/ffmpeg-N-128606-gcaa98b4938-win64-gpl.zip",
-        "sha256": "4a1602d68ca09cdbf6e665a4c171ff16d9498b948d9f24aa4ba07f5e1f6b9d7b",
+        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-12-23-20-07/ffmpeg-N-130654-g60d0ee1d1e-win64-gpl.zip",
+        "sha256": "fb42ab1220387c6368cc549ace29d9750ba40540e151a731e1a90d0e45b14a8b",
         "format": "archive",
         "tools": [
           "ffmpeg",
@@ -68,14 +68,14 @@
         ]
       }
     ],
-    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-11-07-23-13",
+    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-12-23-20-07",
     "deno_release": "https://github.com/denoland/deno/releases/tag/v2.9.8"
   },
   "win32-arm64": {
     "files": [
       {
-        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-11-07-23-13/ffmpeg-N-128606-gcaa98b4938-winarm64-gpl.zip",
-        "sha256": "cba1937ede3ea21cdc247c163a59adcace555bd0ff2e8edb3d0f83fa4b30d4fe",
+        "url": "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/autobuild-2026-12-23-20-07/ffmpeg-N-130654-g60d0ee1d1e-winarm64-gpl.zip",
+        "sha256": "4c7297675e3a835f3c343a4f7f1c0871e5027a2cbe553a98ce5c0c0454253569",
         "format": "archive",
         "tools": [
           "ffmpeg",
@@ -92,7 +92,7 @@
         ]
       }
     ],
-    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-11-07-23-13",
+    "ffmpeg_release": "https://github.com/yt-dlp/FFmpeg-Builds/releases/tag/autobuild-2026-12-23-20-07",
     "deno_release": "https://github.com/denoland/deno/releases/tag/v2.9.8"
   },
   "darwin-x64": {
