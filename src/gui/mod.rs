@@ -34,7 +34,7 @@ pub fn run() -> Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("MediaGUI 2.0")
+            .with_title("MediaGUI 2.1")
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([840.0, 560.0]),
         ..Default::default()
@@ -42,7 +42,7 @@ pub fn run() -> Result<()> {
 
     let shutdown_queue = queue.clone();
     let app_result = eframe::run_native(
-        "MediaGUI 2.0",
+        "MediaGUI 2.1",
         options,
         Box::new(move |cc| Ok(Box::new(MediaGuiApp::new(runtime, queue, cfg, cc)))),
     );
@@ -112,7 +112,7 @@ impl eframe::App for MediaGuiApp {
                                 .strong()
                                 .color(palette.foreground),
                         );
-                        ui.label(RichText::new("2.0").small().color(palette.muted));
+                        ui.label(RichText::new("2.1").small().color(palette.muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if icons::button(
                                 ui,

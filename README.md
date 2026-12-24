@@ -254,7 +254,7 @@ Endpoints: `GET /api/status`, `POST /api/downloads`, `GET /api/tasks`,
 `POST /api/config/reset` (заводские, как в TUI). Without `MEDIACLI_TOKEN` (or
 `--token`) auth is disabled — dev mode only.
 
-## 🖥️ MediaGUI 2.0
+## 🖥️ MediaGUI 2.1
 
 MediaGUI работает на том же ядре, что и MediaCLI. Настройки, пресеты и история
 общие для терминала и графического интерфейса.
