@@ -106,7 +106,7 @@ jobs:
           path: npm/bin/
           merge-multiple: true
       - name: Restore executable permissions
-        run: find npm/bin -type f \( -name mediacli -o -name ffmpeg -o -name ffprobe -o -name deno \) -exec chmod +x {} +
+        run: find npm/bin -type f -name mediacli -exec chmod +x {} +
       - run: npm ci --ignore-scripts
       - name: Pack npm release
         run: |
@@ -186,6 +186,12 @@ jobs:
         with:
           name: binary-${{ matrix.target }}
           path: npm/bin/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage bundled tools for Windows installer
+        shell: pwsh
+        run: python scripts/bundle-tools.py win32 ${{ matrix.arch }} "npm/bin/win32-${{ matrix.arch }}"
       - name: Ensure NSIS is installed
         shell: pwsh
         run: |
