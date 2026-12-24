@@ -50,8 +50,6 @@ jobs:
       - run: cargo test --locked
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: npm ci --prefix electron --ignore-scripts
-      - run: npm run build --prefix electron
 
   binaries:
     needs: check
@@ -171,39 +169,3 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/publish-npm.cjs
-
-  windows-installers:
-    needs: binaries
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            target: aarch64-pc-windows-msvc
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: binary-${{ matrix.target }}
-          path: npm/bin/
-      - run: npm ci --prefix electron --ignore-scripts
-      - run: npm run build --prefix electron
-      - name: Build Windows installer with bundled tools
-        working-directory: electron
-        run: npx electron-builder --win nsis --${{ matrix.arch }} --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer-${{ matrix.arch }}
-          path: |
-            electron/release/*.exe
-            electron/release/*.blockmap
-          if-no-files-found: error

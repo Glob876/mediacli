@@ -389,6 +389,7 @@ pub fn button(
 }
 
 /// Left-aligned button with a Lucide icon and label (or centered icon-only when collapsed).
+#[allow(clippy::too_many_arguments)]
 pub fn icon_label_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -432,6 +433,7 @@ pub fn icon_label_button(
 }
 
 /// Compact action button with icon and text on the same baseline.
+#[allow(clippy::too_many_arguments)]
 pub fn action_button(
     ui: &mut egui::Ui,
     icon: Icon,
