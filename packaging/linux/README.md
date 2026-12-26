@@ -22,7 +22,10 @@ Launch the GUI from an archive with `./mediacli gui`. The AppImage starts
 MediaGUI directly.
 
 The AppImage uses the host OpenGL, X11 or Wayland stack and a glibc at least as
-new as the GitHub Actions runner that built it (`ubuntu-latest` / `ubuntu-24.04-arm`).
+new as the GitHub Actions runner that built `mediacli`. The x64 packages reuse
+the `ubuntu-latest` binary from the existing binaries job. The ARM64 packages
+are compiled natively on `ubuntu-24.04-arm`, because the cross-compiled
+`ubuntu-latest` ARM64 binary can require a newer glibc than the ARM runner.
 
 ## Build locally
 

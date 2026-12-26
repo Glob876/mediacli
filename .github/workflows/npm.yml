@@ -233,18 +233,31 @@ jobs:
             target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
+        if: matrix.arch == 'x64'
         with:
           name: binary-${{ matrix.target }}
           path: npm/bin/
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.arch == 'arm64'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install Linux GUI build libraries
+        if: matrix.arch == 'arm64'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev pkg-config
+      - name: Build MediaCLI natively for Linux ARM64
+        if: matrix.arch == 'arm64'
+        run: |
+          cargo build --release --locked
+          mkdir -p npm/bin/linux-arm64
+          cp target/release/mediacli npm/bin/linux-arm64/mediacli
+          cp LICENSE npm/bin/linux-arm64/LICENSE
       - name: Restore executable permissions
         run: chmod +x "npm/bin/linux-${{ matrix.arch }}/mediacli"
       - name: Stage bundled tools for Linux packages
