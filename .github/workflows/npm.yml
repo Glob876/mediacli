@@ -219,3 +219,126 @@ jobs:
           path: dist/MediaGUI-Setup-*.exe
           if-no-files-found: error
           retention-days: 30
+
+  linux-packages:
+    needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: npm/bin/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore executable permissions
+        run: chmod +x "npm/bin/linux-${{ matrix.arch }}/mediacli"
+      - name: Stage bundled tools for Linux packages
+        run: python3 scripts/bundle-tools.py linux ${{ matrix.arch }} "npm/bin/linux-${{ matrix.arch }}"
+      - name: Build MediaGUI AppImage and tar.gz
+        run: python3 scripts/package-desktop.py linux ${{ matrix.arch }} "npm/bin/linux-${{ matrix.arch }}" dist
+      - name: Smoke test Linux packages
+        run: |
+          version=$(python3 scripts/package-desktop.py --print-version)
+          archive="dist/MediaGUI-${version}-linux-${{ matrix.arch }}.tar.gz"
+          appimage="dist/MediaGUI-${version}-linux-${{ matrix.arch }}.AppImage"
+          test -f "$archive"
+          test -x "$appimage"
+          mkdir -p "$RUNNER_TEMP/linux-archive" "$RUNNER_TEMP/linux-appimage"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/linux-archive"
+          bundle="$RUNNER_TEMP/linux-archive/MediaGUI-${version}-linux-${{ matrix.arch }}"
+          "$bundle/mediacli" --version
+          "$bundle/ffmpeg" -version | head -n 1
+          "$bundle/ffprobe" -version | head -n 1
+          "$bundle/deno" --version | head -n 1
+          (
+            cd "$RUNNER_TEMP/linux-appimage"
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null
+          )
+          extracted="$RUNNER_TEMP/linux-appimage/squashfs-root"
+          test -x "$extracted/AppRun"
+          test -x "$extracted/usr/bin/mediacli"
+          "$extracted/usr/bin/mediacli" --help >/dev/null
+          "$extracted/usr/bin/ffmpeg" -version >/dev/null
+          test ! -e "$extracted/usr/bin/yt-dlp"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediagui-linux-${{ matrix.arch }}
+          path: |
+            dist/MediaGUI-*-linux-${{ matrix.arch }}.AppImage
+            dist/MediaGUI-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  macos-packages:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            runner: macos-latest
+          - arch: x64
+            target: x86_64-apple-darwin
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build MediaCLI for macOS
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Stage MediaGUI bundle
+        run: |
+          mkdir -p "stage/darwin-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/mediacli" "stage/darwin-${{ matrix.arch }}/mediacli"
+          cp LICENSE "stage/darwin-${{ matrix.arch }}/LICENSE"
+          python3 scripts/bundle-tools.py darwin ${{ matrix.arch }} "stage/darwin-${{ matrix.arch }}"
+      - name: Build MediaGUI app zip and dmg
+        run: python3 scripts/package-desktop.py macos ${{ matrix.arch }} "stage/darwin-${{ matrix.arch }}" dist
+      - name: Smoke test macOS packages
+        run: |
+          version=$(python3 scripts/package-desktop.py --print-version)
+          zip_path="dist/MediaGUI-${version}-macos-${{ matrix.arch }}.app.zip"
+          dmg_path="dist/MediaGUI-${version}-macos-${{ matrix.arch }}.dmg"
+          test -f "$zip_path"
+          test -f "$dmg_path"
+          mkdir -p "$RUNNER_TEMP/macos-app"
+          ditto -x -k "$zip_path" "$RUNNER_TEMP/macos-app"
+          app="$RUNNER_TEMP/macos-app/MediaGUI.app"
+          test -x "$app/Contents/MacOS/MediaGUI"
+          "$app/Contents/MacOS/mediacli" --version
+          "$app/Contents/MacOS/ffmpeg" -version | head -n 1
+          "$app/Contents/MacOS/deno" --version | head -n 1
+          test ! -e "$app/Contents/MacOS/yt-dlp"
+          codesign --verify --deep "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediagui-macos-${{ matrix.arch }}
+          path: |
+            dist/MediaGUI-*-macos-${{ matrix.arch }}.dmg
+            dist/MediaGUI-*-macos-${{ matrix.arch }}.app.zip
+          if-no-files-found: error
+          retention-days: 30

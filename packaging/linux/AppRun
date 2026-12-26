@@ -1,0 +1,6 @@
+#!/bin/sh
+# Launch native MediaGUI from an extracted AppImage.
+set -e
+HERE="$(dirname "$(readlink -f "$0")")"
+export PATH="$HERE/usr/bin:$PATH"
+exec "$HERE/usr/bin/mediacli" gui "$@"
