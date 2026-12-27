@@ -28,4 +28,7 @@ makensis `
 ```
 
 GitHub Actions automatically builds and uploads `mediagui-installer-x64` and
-`mediagui-installer-arm64` artifacts on pushes to `main` and `dev`.
+`mediagui-installer-arm64` artifacts on pushes to `main` and `dev` and on pull
+requests targeting `main`. Linux AppImage/tar.gz and unsigned macOS packages are
+produced by the same workflow; see `packaging/linux/README.md` and
+`packaging/macos/README.md`.

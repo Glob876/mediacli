@@ -1,0 +1,5 @@
+#!/bin/bash
+# Launch native MediaGUI from MediaGUI.app.
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/mediacli" gui "$@"

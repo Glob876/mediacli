@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MediaGUI
+GenericName=Media Downloader
+Comment=Download and convert media with MediaCLI, yt-dlp and FFmpeg
+Exec=mediacli gui
+Icon=mediagui
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=yt-dlp;ffmpeg;youtube;download;video;mediacli;
+StartupWMClass=MediaGUI

@@ -260,10 +260,16 @@ MediaGUI работает на том же ядре, что и MediaCLI. Нас�
 общие для терминала и графического интерфейса.
 
 ```bash
-./run.sh --electron        # сборка и запуск из корня проекта
-npm --prefix electron run dev  # интерфейс с тестовыми данными
-./build.sh --package       # Linux. Для других платформ см. --win и --mac
+./run.sh --gui             # сборка и запуск из корня проекта
 ```
+
+Готовые пакеты MediaGUI 2.1:
+
+- Windows: `MediaGUI-Setup-<version>-x64.exe`, `MediaGUI-Setup-<version>-arm64.exe`
+- Linux: `MediaGUI-<version>-linux-x64.AppImage` / `.tar.gz` и то же для `arm64`
+- macOS (без подписи Apple Developer ID и без нотаризации): `MediaGUI-<version>-macos-arm64.dmg` / `.app.zip` и то же для `x64`
+
+Из tar.gz на Linux: `./mediacli gui`. Подробности: [packaging/linux](packaging/linux/README.md), [packaging/macos](packaging/macos/README.md), [packaging/windows](packaging/windows/README.md).
 
 - **Загрузки.** Вставьте несколько ссылок, чтобы поставить их в очередь.
   Доступны плейлисты, извлечение аудио, скачивание обложек в PNG, JPG и WebP,
