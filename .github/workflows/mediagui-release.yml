@@ -1,0 +1,345 @@
+name: Release MediaGUI
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mediagui-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Prepare official yt-dlp for integration tests
+        shell: bash
+        run: |
+          yt_dlp_version=2026.10.26
+          yt_dlp_sha256=767ba9dce7052aa196f8b12652f433d76de128ba168966fa84b6394d5e6c6795
+          tools_directory="$RUNNER_TEMP/mediacli-tools"
+          yt_dlp_executable="$tools_directory/yt-dlp"
+          mkdir -p "$tools_directory"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$yt_dlp_executable" \
+            "https://github.com/yt-dlp/yt-dlp/releases/download/$yt_dlp_version/yt-dlp_linux"
+          sha256sum --check --strict <<< "$yt_dlp_sha256  $yt_dlp_executable"
+          chmod +x "$yt_dlp_executable"
+          "$yt_dlp_executable" --version
+          echo "$tools_directory" >> "$GITHUB_PATH"
+      - run: cargo test --locked
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  binaries:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Linux ARM64 linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - run: node scripts/build-npm.cjs ${{ matrix.target }}
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: npm/bin/
+          if-no-files-found: error
+
+  windows-installers:
+    needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: npm/bin/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage bundled tools for Windows installer
+        shell: pwsh
+        run: python scripts/bundle-tools.py win32 ${{ matrix.arch }} "npm/bin/win32-${{ matrix.arch }}"
+      - name: Ensure NSIS is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            if (Test-Path "C:\Program Files (x86)\NSIS") {
+              $env:Path = "C:\Program Files (x86)\NSIS;$env:Path"
+              "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            }
+          }
+          makensis /VERSION
+      - name: Build MediaGUI NSIS installer
+        shell: pwsh
+        run: |
+          $guiSource = Get-Content -Raw "src/gui/mod.rs"
+          $version = if ($guiSource -match 'with_title\("MediaGUI ([^"]+)"\)') { $matches[1] } else { "2.1" }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $bundleDir = Join-Path $PWD "npm\bin\win32-${{ matrix.arch }}"
+          $outFile = Join-Path $PWD "dist\MediaGUI-Setup-$version-${{ matrix.arch }}.exe"
+          makensis "/DVERSION=$version" "/DARCH=${{ matrix.arch }}" "/DBUNDLE_DIR=$bundleDir" "/DOUT_FILE=$outFile" "packaging\windows\mediagui.nsi"
+          Get-Item $outFile | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediagui-installer-${{ matrix.arch }}
+          path: dist/MediaGUI-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  linux-packages:
+    needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: matrix.arch == 'x64'
+        with:
+          name: binary-${{ matrix.target }}
+          path: npm/bin/
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.arch == 'arm64'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux GUI build libraries
+        if: matrix.arch == 'arm64'
+        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxi-dev libgl1-mesa-dev pkg-config
+      - name: Build MediaCLI natively for Linux ARM64
+        if: matrix.arch == 'arm64'
+        run: |
+          cargo build --release --locked
+          mkdir -p npm/bin/linux-arm64
+          cp target/release/mediacli npm/bin/linux-arm64/mediacli
+          cp LICENSE npm/bin/linux-arm64/LICENSE
+      - name: Restore executable permissions
+        run: chmod +x "npm/bin/linux-${{ matrix.arch }}/mediacli"
+      - name: Stage bundled tools for Linux packages
+        run: python3 scripts/bundle-tools.py linux ${{ matrix.arch }} "npm/bin/linux-${{ matrix.arch }}"
+      - name: Build MediaGUI AppImage and tar.gz
+        run: python3 scripts/package-desktop.py linux ${{ matrix.arch }} "npm/bin/linux-${{ matrix.arch }}" dist
+      - name: Smoke test Linux packages
+        run: |
+          version=$(python3 scripts/package-desktop.py --print-version)
+          archive="dist/MediaGUI-${version}-linux-${{ matrix.arch }}.tar.gz"
+          appimage="dist/MediaGUI-${version}-linux-${{ matrix.arch }}.AppImage"
+          test -f "$archive"
+          test -x "$appimage"
+          mkdir -p "$RUNNER_TEMP/linux-archive" "$RUNNER_TEMP/linux-appimage"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/linux-archive"
+          bundle="$RUNNER_TEMP/linux-archive/MediaGUI-${version}-linux-${{ matrix.arch }}"
+          "$bundle/mediacli" --version
+          "$bundle/ffmpeg" -version | head -n 1
+          "$bundle/ffprobe" -version | head -n 1
+          "$bundle/deno" --version | head -n 1
+          (
+            cd "$RUNNER_TEMP/linux-appimage"
+            "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null
+          )
+          extracted="$RUNNER_TEMP/linux-appimage/squashfs-root"
+          test -x "$extracted/AppRun"
+          test -x "$extracted/usr/bin/mediacli"
+          "$extracted/usr/bin/mediacli" --help >/dev/null
+          "$extracted/usr/bin/ffmpeg" -version >/dev/null
+          test ! -e "$extracted/usr/bin/yt-dlp"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediagui-linux-${{ matrix.arch }}
+          path: |
+            dist/MediaGUI-*-linux-${{ matrix.arch }}.AppImage
+            dist/MediaGUI-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  macos-packages:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            runner: macos-latest
+          - arch: x64
+            target: x86_64-apple-darwin
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build MediaCLI for macOS
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Stage MediaGUI bundle
+        run: |
+          mkdir -p "stage/darwin-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/mediacli" "stage/darwin-${{ matrix.arch }}/mediacli"
+          cp LICENSE "stage/darwin-${{ matrix.arch }}/LICENSE"
+          python3 scripts/bundle-tools.py darwin ${{ matrix.arch }} "stage/darwin-${{ matrix.arch }}"
+      - name: Build MediaGUI app zip and dmg
+        run: python3 scripts/package-desktop.py macos ${{ matrix.arch }} "stage/darwin-${{ matrix.arch }}" dist
+      - name: Smoke test macOS packages
+        run: |
+          version=$(python3 scripts/package-desktop.py --print-version)
+          zip_path="dist/MediaGUI-${version}-macos-${{ matrix.arch }}.app.zip"
+          dmg_path="dist/MediaGUI-${version}-macos-${{ matrix.arch }}.dmg"
+          test -f "$zip_path"
+          test -f "$dmg_path"
+          mkdir -p "$RUNNER_TEMP/macos-app"
+          ditto -x -k "$zip_path" "$RUNNER_TEMP/macos-app"
+          app="$RUNNER_TEMP/macos-app/MediaGUI.app"
+          test -x "$app/Contents/MacOS/MediaGUI"
+          "$app/Contents/MacOS/mediacli" --version
+          "$app/Contents/MacOS/ffmpeg" -version | head -n 1
+          "$app/Contents/MacOS/deno" --version | head -n 1
+          test ! -e "$app/Contents/MacOS/yt-dlp"
+          codesign --verify --deep "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mediagui-macos-${{ matrix.arch }}
+          path: |
+            dist/MediaGUI-*-macos-${{ matrix.arch }}.dmg
+            dist/MediaGUI-*-macos-${{ matrix.arch }}.app.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs:
+      - windows-installers
+      - linux-packages
+      - macos-packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mediagui-*
+          path: dist
+          merge-multiple: true
+      - name: Collect MediaGUI packages and write SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/package-desktop.py --print-version)
+          mkdir -p release
+          expected=(
+            "MediaGUI-Setup-${version}-x64.exe"
+            "MediaGUI-Setup-${version}-arm64.exe"
+            "MediaGUI-${version}-linux-x64.AppImage"
+            "MediaGUI-${version}-linux-x64.tar.gz"
+            "MediaGUI-${version}-linux-arm64.AppImage"
+            "MediaGUI-${version}-linux-arm64.tar.gz"
+            "MediaGUI-${version}-macos-x64.dmg"
+            "MediaGUI-${version}-macos-x64.app.zip"
+            "MediaGUI-${version}-macos-arm64.dmg"
+            "MediaGUI-${version}-macos-arm64.app.zip"
+          )
+          for name in "${expected[@]}"; do
+            if [[ ! -f "dist/${name}" ]]; then
+              echo "Missing release asset: ${name}" >&2
+              find dist -maxdepth 2 -type f -print >&2
+              exit 1
+            fi
+            cp "dist/${name}" "release/${name}"
+          done
+          (
+            cd release
+            sha256sum "${expected[@]}" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+      - name: Attach packages to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/package-desktop.py --print-version)
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "MediaGUI ${version}" \
+              --notes "MediaGUI ${version}: установщики Windows, пакеты Linux (AppImage и tar.gz) и macOS (dmg и app.zip) для x64 и arm64. Контрольные суммы — в SHA256SUMS.txt."
+          fi
+          gh release upload "$TAG" release/* --clobber
