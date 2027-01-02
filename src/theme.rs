@@ -8,6 +8,7 @@ pub struct Colors {
     pub foreground: Color,
     pub background: Color,
     pub muted: Color,
+    pub warning: Color,
 }
 
 /// Indexed colors resolve through the terminal's own configured ANSI palette.
@@ -33,6 +34,7 @@ pub fn colors(config: &Value) -> Colors {
                 Color::Indexed(0)
             },
             muted: Color::Indexed(8),
+            warning: Color::Indexed(3),
         };
     }
     let (accent, background, foreground) = match theme.as_str() {
@@ -54,6 +56,7 @@ pub fn colors(config: &Value) -> Colors {
         "purple" => (0xc792ea, 0x21172e, 0xe7d9f5),
         _ => (0x00d7ff, 0x101218, 0xe4e7ef),
     };
+    let is_light = theme == "solarized_light";
     Colors {
         accent: rgb(accent),
         foreground: rgb(foreground),
@@ -62,7 +65,16 @@ pub fn colors(config: &Value) -> Colors {
         } else {
             rgb(background)
         },
-        muted: Color::DarkGray,
+        muted: if is_light {
+            rgb(0x657b83)
+        } else {
+            Color::DarkGray
+        },
+        warning: if is_light {
+            rgb(0xb58900)
+        } else {
+            Color::Yellow
+        },
     }
 }
 

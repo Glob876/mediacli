@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -258,22 +259,76 @@ impl Field {
 struct TextInput {
     characters: Vec<char>,
     cursor: usize,
+    reveal_secret: bool,
 }
 
 impl TextInput {
     fn new(value: &str) -> Self {
         let characters: Vec<_> = value.chars().collect();
         let cursor = characters.len();
-        Self { characters, cursor }
+        Self {
+            characters,
+            cursor,
+            reveal_secret: false,
+        }
+    }
+
+    fn move_word_left(&mut self) {
+        while self.cursor > 0 && self.characters[self.cursor - 1].is_whitespace() {
+            self.cursor -= 1;
+        }
+        while self.cursor > 0 && !self.characters[self.cursor - 1].is_whitespace() {
+            self.cursor -= 1;
+        }
+    }
+
+    fn move_word_right(&mut self) {
+        while self.cursor < self.characters.len()
+            && !self.characters[self.cursor].is_whitespace()
+        {
+            self.cursor += 1;
+        }
+        while self.cursor < self.characters.len()
+            && self.characters[self.cursor].is_whitespace()
+        {
+            self.cursor += 1;
+        }
+    }
+
+    fn insert_text(&mut self, text: &str) {
+        for character in text.chars() {
+            if character == '\n' || character == '\r' {
+                continue;
+            }
+            self.characters.insert(self.cursor, character);
+            self.cursor += 1;
+        }
     }
 
     fn key(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            KeyCode::Left if control => self.move_word_left(),
+            KeyCode::Right if control => self.move_word_right(),
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.characters.len()),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.characters.len(),
+            KeyCode::Char('a') if control => self.cursor = 0,
+            KeyCode::Char('e') if control => self.cursor = self.characters.len(),
+            KeyCode::Char('t') if control => self.reveal_secret = !self.reveal_secret,
+            KeyCode::Char('w') if control => {
+                let start = self.cursor;
+                self.move_word_left();
+                self.characters.drain(self.cursor..start);
+            }
+            KeyCode::Char('v') if control => {
+                if let Ok(mut clipboard) = arboard::Clipboard::new()
+                    && let Ok(text) = clipboard.get_text()
+                {
+                    self.insert_text(&text);
+                }
+            }
             KeyCode::Backspace if self.cursor > 0 => {
                 self.cursor -= 1;
                 self.characters.remove(self.cursor);
@@ -541,6 +596,8 @@ struct App {
     choice: Option<Choice>,
     error: Option<String>,
     history_query: String,
+    history_cache: Option<Vec<Value>>,
+    presets_cache: Option<Vec<Value>>,
     settings: settings::Navigation,
 }
 impl App {
@@ -567,8 +624,18 @@ impl App {
             choice: None,
             error: None,
             history_query: String::new(),
+            history_cache: None,
+            presets_cache: None,
             settings: settings::Navigation::default(),
         }
+    }
+
+    fn invalidate_history(&mut self) {
+        self.history_cache = None;
+    }
+
+    fn invalidate_presets(&mut self) {
+        self.presets_cache = None;
     }
 
     fn select_tab(&mut self, tab: usize) {
@@ -663,22 +730,29 @@ impl App {
         self.scroll = 0;
         self.task = None;
         match command {
-            "queue" | "history" => self.screen = command.into(),
+            "queue" => self.screen = "queue".into(),
+            "history" => {
+                self.invalidate_history();
+                self.screen = "history".into();
+            }
             "theme" => self.form(
-                "Theme",
+                self.tr("Тема", "Theme"),
                 "theme",
                 vec![Self::field("theme", "string", self.cfg["theme"].clone())],
             ),
             "clear-history" => self.confirm = Some("clear-history".into()),
             "doctor" => self.message(
-                "Dependencies",
+                self.tr("Зависимости", "Dependencies"),
                 serde_json::to_string_pretty(&crate::cli::dependencies(&self.cfg))?,
             ),
             "library" => self.message(
-                "Downloads",
+                self.tr("Загрузки", "Downloads"),
                 serde_json::to_string_pretty(&crate::daemon::library(&self.cfg)?)?,
             ),
-            "presets" => self.screen = "presets".into(),
+            "presets" => {
+                self.invalidate_presets();
+                self.screen = "presets".into();
+            }
             "settings" => {
                 self.tab = 2;
                 self.screen = "settings".into();
@@ -718,12 +792,12 @@ impl App {
                 self.screen = "editor".into();
             }
             "ranges" => self.form(
-                "Ranges",
+                self.tr("Фрагменты", "Ranges"),
                 "open-ranges",
                 vec![Self::field("input", "string", json!(""))],
             ),
             "batch" => self.form(
-                "Batch",
+                self.tr("Пакетная обработка", "Batch"),
                 "batch",
                 vec![
                     Self::field("directory", "string", json!("")),
@@ -734,14 +808,14 @@ impl App {
                 ],
             ),
             "probe" => self.form(
-                "Inspect",
+                self.tr("Информация о файле", "Inspect"),
                 "probe",
                 vec![Self::field("input", "string", json!(""))],
             ),
             "convert" => {
                 let presets = config::convert_presets();
                 self.form(
-                    "Convert",
+                    self.tr("Конвертация", "Convert"),
                     "convert",
                     vec![
                         Self::field("input", "string", json!("")),
@@ -751,7 +825,7 @@ impl App {
                 );
             }
             "size" => self.form(
-                "Export size",
+                self.tr("Экспорт в размер", "Export size"),
                 "size",
                 vec![
                     Self::field("input", "string", json!("")),
@@ -1019,6 +1093,7 @@ impl App {
                 presets.push(preset);
                 config::save(&cfg)?;
                 self.cfg = cfg;
+                self.invalidate_presets();
             }
             let url = string(&updated, "url");
             let id = self.queue.enqueue(plan, "Download", &url, "")?;
@@ -1105,6 +1180,7 @@ impl App {
                         },
                     )?;
                 }
+                self.invalidate_presets();
             }
             "theme" => {
                 let mut updated = self.cfg.clone();
@@ -1114,6 +1190,7 @@ impl App {
             }
             "history-search" => {
                 self.history_query = value("query");
+                self.invalidate_history();
                 self.selected = 0;
                 self.screen = "history".into();
             }
@@ -1205,6 +1282,7 @@ impl App {
                         Ok(())
                     },
                 )?;
+                self.invalidate_presets();
             }
             "batch" => {
                 let mut inputs = Vec::new();
@@ -1394,6 +1472,7 @@ impl App {
                     self.queue.set_maximum(3);
                 } else if confirm == "clear-history" {
                     storage::write_json(&config::directory().join("history.json"), &json!([]))?;
+                    self.invalidate_history();
                 } else if confirm == "restore-editor" {
                     self.editor.pipeline =
                         crate::cli::read_project(&media::text_path(&self.editor.path()))?;
@@ -1419,6 +1498,7 @@ impl App {
                             },
                         )?;
                     }
+                    self.invalidate_presets();
                 } else if let Some(plans) = confirm.strip_prefix("batch:") {
                     let plans: Vec<media::Plan> = serde_json::from_str(plans)?;
                     let group = media::timestamp();
@@ -1433,8 +1513,10 @@ impl App {
         if let Some(mut picker) = self.picker.take() {
             match key.code {
                 KeyCode::Esc => return Ok(()),
-                KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
-                KeyCode::Down => {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    picker.selected = picker.selected.saturating_sub(1)
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
                     picker.selected =
                         (picker.selected + 1).min(picker.entries.len().saturating_sub(1))
                 }
@@ -1468,8 +1550,10 @@ impl App {
         if let Some(mut choice) = self.choice.take() {
             match key.code {
                 KeyCode::Esc => return Ok(()),
-                KeyCode::Up | KeyCode::Left => choice.selected = choice.selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Right => {
+                KeyCode::Up | KeyCode::Left | KeyCode::Char('k') => {
+                    choice.selected = choice.selected.saturating_sub(1)
+                }
+                KeyCode::Down | KeyCode::Right | KeyCode::Char('j') => {
                     choice.selected = (choice.selected + 1).min(choice.values.len() - 1)
                 }
                 KeyCode::Home => choice.selected = 0,
@@ -1595,7 +1679,12 @@ impl App {
                 KeyCode::Esc => return Ok(()),
                 KeyCode::F(5)
                     if ["download", "playlist", "audio-download"]
-                        .contains(&form.action.as_str()) =>
+                        .contains(&form.action.as_str())
+                        || (form.action == "download-wizard"
+                            && self
+                                .download_wizard
+                                .as_ref()
+                                .is_some_and(|w| w.step == 2)) =>
                 {
                     let mut fields = json!({});
                     for field in &form.fields {
@@ -1621,6 +1710,8 @@ impl App {
                         .context("invalid download presets")?
                         .push(json!({"id":id,"name":name,"fields":fields}));
                     config::save(&self.cfg)?;
+                    self.invalidate_presets();
+                    self.download_wizard = None;
                     self.screen = "presets".into();
                     return Ok(());
                 }
@@ -1697,7 +1788,11 @@ impl App {
                     self.palette_selected = 0;
                 }
                 KeyCode::Up => self.palette_selected = self.palette_selected.saturating_sub(1),
-                KeyCode::Down => self.palette_selected += 1,
+                KeyCode::Down => {
+                    let count = self.filtered(&search).len();
+                    self.palette_selected =
+                        (self.palette_selected + 1).min(count.saturating_sub(1));
+                }
                 KeyCode::Enter => {
                     let filtered = self.filtered(&search);
                     if let Some(action) =
@@ -1776,11 +1871,14 @@ impl App {
                 KeyCode::Left | KeyCode::Char('h') => {
                     self.select_tab((self.tab + 2) % 3);
                 }
-                KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
+                KeyCode::Right | KeyCode::Char('l') => {
                     self.select_tab((self.tab + 1) % 3);
                 }
                 KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => self.selected += 1,
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let count = actions().iter().filter(|a| a.category == self.tab).count();
+                    self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                }
                 KeyCode::Enter => {
                     let items: Vec<_> = actions()
                         .into_iter()
@@ -1800,11 +1898,11 @@ impl App {
                     self.screen = "home".into();
                     self.task = None;
                 }
-                KeyCode::Up => {
+                KeyCode::Up | KeyCode::Char('k') => {
                     self.selected = self.selected.saturating_sub(1);
                     self.scroll = 0;
                 }
-                KeyCode::Down => {
+                KeyCode::Down | KeyCode::Char('j') => {
                     self.selected =
                         (self.selected + 1).min(self.queue.list().len().saturating_sub(1));
                     self.scroll = 0;
@@ -1835,8 +1933,10 @@ impl App {
                 self.selected = self.selected.min(presets.len().saturating_sub(1));
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('q') => self.screen = "home".into(),
-                    KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-                    KeyCode::Down => {
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        self.selected = self.selected.saturating_sub(1)
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
                         self.selected = (self.selected + 1).min(presets.len().saturating_sub(1))
                     }
                     KeyCode::Enter => {
@@ -1859,7 +1959,7 @@ impl App {
                                 };
                                 self.screen = "editor".into();
                                 self.form(
-                                    "Input / output",
+                                    self.tr("Вход / выход", "Input / output"),
                                     "editor-files",
                                     vec![
                                         Self::field("input", "string", json!("")),
@@ -1872,7 +1972,7 @@ impl App {
                     KeyCode::Char('e') => {
                         if let Some(preset) = presets.get(self.selected) {
                             self.form(
-                                "Rename preset",
+                                self.tr("Переименовать пресет", "Rename preset"),
                                 "rename-preset",
                                 vec![
                                     Self::field("name", "string", preset["name"].clone()),
@@ -1895,24 +1995,41 @@ impl App {
             }
             "history" => match key.code {
                 KeyCode::Char('/') => self.form(
-                    "Search history",
+                    self.tr("Поиск в истории", "Search history"),
                     "history-search",
                     vec![Self::field("query", "string", json!(self.history_query))],
                 ),
                 KeyCode::Esc | KeyCode::Char('q') => self.screen = "home".into(),
-                KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-                KeyCode::Down => self.selected += 1,
+                KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let count = self.history_entries().unwrap_or_default().len();
+                    self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                }
                 KeyCode::Char('c') => self.confirm = Some("clear-history".into()),
                 KeyCode::Delete => {
                     let history = self.history_entries()?;
                     if let Some(entry) = history.get(self.selected) {
                         crate::daemon::delete_history(entry, false, &self.cfg)?;
+                        self.invalidate_history();
                     }
                 }
                 KeyCode::Enter => {
                     let history = self.history_entries()?;
                     if let Some(entry) = history.get(self.selected) {
-                        self.message("History", serde_json::to_string_pretty(entry)?);
+                        let summary = format!(
+                            "{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}",
+                            self.tr("Время", "Time"),
+                            string(entry, "time"),
+                            self.tr("Статус", "Status"),
+                            string(entry, "status"),
+                            self.tr("Тип", "Type"),
+                            string(entry, "type"),
+                            self.tr("Источник", "Source"),
+                            string(entry, "source"),
+                            self.tr("Результат", "Target"),
+                            string(entry, "target"),
+                        );
+                        self.message(self.tr("История", "History"), summary);
                     }
                 }
                 KeyCode::Char('r') => {
@@ -1938,10 +2055,13 @@ impl App {
             },
             "editor" => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => self.screen = "home".into(),
-                KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-                KeyCode::Down => self.selected += 1,
+                KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let count = self.editor.pipeline.operations.len();
+                    self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                }
                 KeyCode::Char('i') => self.form(
-                    "Input / output",
+                    self.tr("Вход / выход", "Input / output"),
                     "editor-files",
                     vec![
                         Self::field(
@@ -2029,22 +2149,22 @@ impl App {
                     }
                 }
                 KeyCode::Char('s') => self.form(
-                    "Save project",
+                    self.tr("Сохранить проект", "Save project"),
                     "save-project",
                     vec![Self::field("path", "string", json!("project.json"))],
                 ),
                 KeyCode::Char('l') => self.form(
-                    "Load project",
+                    self.tr("Загрузить проект", "Load project"),
                     "load-project",
                     vec![Self::field("path", "string", json!("project.json"))],
                 ),
                 KeyCode::Char('p') => self.form(
-                    "Save preset",
+                    self.tr("Сохранить пресет", "Save preset"),
                     "save-preset",
                     vec![Self::field("name", "string", json!(""))],
                 ),
                 KeyCode::Char('m') => self.form(
-                    "Export size",
+                    self.tr("Экспорт в размер", "Export size"),
                     "editor-size",
                     vec![
                         Self::field(
@@ -2062,7 +2182,7 @@ impl App {
                 KeyCode::Char('d') => {
                     let plan = media::build(&self.editor.pipeline, &self.cfg)?;
                     self.message(
-                        "Commands",
+                        self.tr("Команды", "Commands"),
                         plan.commands
                             .iter()
                             .map(|c| media::display_command(c))
@@ -2082,8 +2202,12 @@ impl App {
                     .collect();
                 match key.code {
                     KeyCode::Esc => self.screen = "editor".into(),
-                    KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-                    KeyCode::Down => self.selected = (self.selected + 1).min(kinds.len() - 1),
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        self.selected = self.selected.saturating_sub(1)
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        self.selected = (self.selected + 1).min(kinds.len() - 1)
+                    }
                     KeyCode::Enter => {
                         let kind = &kinds[self.selected.min(kinds.len() - 1)];
                         self.operation_form(kind, true)?;
@@ -2096,6 +2220,8 @@ impl App {
                 let ranges = self.ranges.as_mut().unwrap();
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('q') => self.screen = "home".into(),
+                    KeyCode::Home => ranges.cursor = 0.0,
+                    KeyCode::End => ranges.cursor = ranges.duration,
                     KeyCode::Left => ranges.cursor = (ranges.cursor - 1.0 / ranges.fps).max(0.0),
                     KeyCode::Right => {
                         ranges.cursor = (ranges.cursor + 1.0 / ranges.fps).min(ranges.duration)
@@ -2131,14 +2257,14 @@ impl App {
                         }
                     }
                     KeyCode::Char('g' | 'G') => self.form(
-                        "Jump to time",
+                        self.tr("Перейти ко времени", "Jump to time"),
                         "range-jump",
                         vec![Self::field("time", "string", json!("0"))],
                     ),
                     KeyCode::Enter => {
                         ensure!(!ranges.ranges.is_empty(), "mark at least one range");
                         self.form(
-                            "Export ranges",
+                            self.tr("Экспорт фрагментов", "Export ranges"),
                             "export-ranges",
                             vec![
                                 Self::field("join", "bool", json!(false)),
@@ -2160,7 +2286,10 @@ impl App {
         }
         Ok(())
     }
-    fn preset_items(&self) -> Result<Vec<Value>> {
+    fn preset_items(&mut self) -> Result<Vec<Value>> {
+        if let Some(cached) = &self.presets_cache {
+            return Ok(cached.clone());
+        }
         let mut presets = self.cfg["download_presets"]
             .as_array()
             .cloned()
@@ -2176,17 +2305,34 @@ impl App {
             preset["_kind"] = json!("media");
         }
         presets.extend(media);
+        self.presets_cache = Some(presets.clone());
         Ok(presets)
     }
-    fn history_entries(&self) -> Result<Vec<Value>> {
+    fn history_entries(&mut self) -> Result<Vec<Value>> {
+        if let Some(cached) = &self.history_cache {
+            return Ok(cached.clone());
+        }
         let query = self.history_query.to_lowercase();
-        Ok(config::history()?
+        let entries: Vec<Value> = config::history()?
             .as_array()
             .context("invalid history")?
             .iter()
-            .filter(|entry| entry.to_string().to_lowercase().contains(&query))
+            .filter(|entry| {
+                query.is_empty()
+                    || [
+                        string(entry, "time"),
+                        string(entry, "status"),
+                        string(entry, "type"),
+                        string(entry, "source"),
+                        string(entry, "target"),
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&query))
+            })
             .cloned()
-            .collect())
+            .collect();
+        self.history_cache = Some(entries.clone());
+        Ok(entries)
     }
     fn filtered(&self, search: &str) -> Vec<Action> {
         let query = search.to_lowercase();
@@ -2216,7 +2362,9 @@ impl App {
         if string(&self.cfg, "logo_mode") == "none" {
             return String::new();
         }
-        let logos: Value = serde_json::from_str(include_str!("../resources/logos.json")).unwrap();
+        static LOGOS: OnceLock<Value> = OnceLock::new();
+        let logos =
+            LOGOS.get_or_init(|| serde_json::from_str(include_str!("../resources/logos.json")).unwrap());
         let preset = string(&self.cfg, "logo_ascii_preset");
         logos[&preset]
             .as_array()
@@ -2353,65 +2501,85 @@ impl App {
                 let regions = Layout::default()
                     .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
                     .split(body);
-                let items: Vec<_> = tasks
-                    .iter()
-                    .map(|t| {
-                        ListItem::new(format!(
-                            "#{} {:10} {:5.1}% {}",
-                            t.id, t.status, t.progress, t.title
-                        ))
-                    })
-                    .collect();
-                frame.render_stateful_widget(
-                    List::new(items)
-                        .block(
-                            Block::default()
-                                .borders(Borders::ALL)
-                                .title(self.tr(" Очередь ", " Queue ")),
-                        )
-                        .highlight_style(highlight),
-                    regions[0],
-                    &mut ListState::default().with_selected(Some(self.selected)),
-                );
-                if let Some(task) = tasks.get(self.selected) {
-                    let text = if self.task.is_some() {
-                        task.log_tail.join("\n")
-                    } else {
-                        format!(
-                            "{}\n{}\n\n{} → {}\n\n{} {:.1}%\n{}",
-                            task.title,
-                            task.stage,
-                            task.source,
-                            task.target,
-                            render_progress_bar(
-                                task.progress,
-                                regions[1].width.saturating_sub(12).min(44) as usize,
-                                &string(&self.cfg, "progress_style")
-                            ),
-                            task.progress,
-                            task.log_tail
-                                .iter()
-                                .rev()
-                                .take(5)
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .into_iter()
-                                .rev()
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        )
-                    };
+                if tasks.is_empty() {
                     frame.render_widget(
-                        Paragraph::new(text)
-                            .scroll((self.scroll, 0))
-                            .wrap(Wrap { trim: false })
+                        Paragraph::new(self.tr("Очередь пуста", "Queue is empty"))
+                            .style(base_style.fg(colors.muted))
                             .block(
                                 Block::default()
                                     .borders(Borders::ALL)
-                                    .title(" Task / logs "),
+                                    .title(self.tr(" Очередь ", " Queue ")),
                             ),
-                        regions[1],
+                        body,
                     );
+                } else {
+                    let items: Vec<_> = tasks
+                        .iter()
+                        .map(|t| {
+                            ListItem::new(format!(
+                                "#{} {:10} {:5.1}% {}",
+                                t.id, t.status, t.progress, t.title
+                            ))
+                        })
+                        .collect();
+                    frame.render_stateful_widget(
+                        List::new(items)
+                            .block(
+                                Block::default()
+                                    .borders(Borders::ALL)
+                                    .title(self.tr(" Очередь ", " Queue ")),
+                            )
+                            .highlight_style(highlight),
+                        regions[0],
+                        &mut ListState::default().with_selected(Some(self.selected)),
+                    );
+                    if let Some(task) = tasks.get(self.selected) {
+                        let bar = render_progress_bar(
+                            task.progress,
+                            regions[1].width.saturating_sub(12).min(44) as usize,
+                            &string(&self.cfg, "progress_style"),
+                        );
+                        let text = if self.task.is_some() {
+                            format!(
+                                "{} [{}] {} {:.1}%\n{}\n{}",
+                                task.title,
+                                task.status,
+                                bar,
+                                task.progress,
+                                task.stage,
+                                task.log_tail.join("\n")
+                            )
+                        } else {
+                            format!(
+                                "{}\n{}\n\n{} → {}\n\n{} {:.1}%\n{}",
+                                task.title,
+                                task.stage,
+                                task.source,
+                                task.target,
+                                bar,
+                                task.progress,
+                                task.log_tail
+                                    .iter()
+                                    .rev()
+                                    .take(5)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            )
+                        };
+                        frame.render_widget(
+                            Paragraph::new(text)
+                                .scroll((self.scroll, 0))
+                                .wrap(Wrap { trim: false })
+                                .block(Block::default().borders(Borders::ALL).title(
+                                    self.tr(" Задача / журнал ", " Task / logs "),
+                                )),
+                            regions[1],
+                        );
+                    }
                 }
                 footer = self
                     .tr(
@@ -2423,27 +2591,33 @@ impl App {
             "presets" => {
                 let presets = self.preset_items().unwrap_or_default();
                 self.selected = self.selected.min(presets.len().saturating_sub(1));
-                let items: Vec<_> = presets
-                    .iter()
-                    .map(|preset| {
-                        ListItem::new(format!(
-                            "[{}] {}",
-                            string(preset, "_kind"),
-                            string(preset, "name")
-                        ))
-                    })
-                    .collect();
-                frame.render_stateful_widget(
-                    List::new(items)
-                        .block(
-                            Block::default()
-                                .borders(Borders::ALL)
-                                .title(self.tr(" Сохранённые наборы ", " Saved presets ")),
-                        )
-                        .highlight_style(highlight),
-                    body,
-                    &mut ListState::default().with_selected(Some(self.selected)),
-                );
+                let block = Block::default()
+                    .borders(Borders::ALL)
+                    .title(self.tr(" Сохранённые наборы ", " Saved presets "));
+                if presets.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(self.tr("Нет сохранённых пресетов", "No saved presets"))
+                            .style(base_style.fg(colors.muted))
+                            .block(block),
+                        body,
+                    );
+                } else {
+                    let items: Vec<_> = presets
+                        .iter()
+                        .map(|preset| {
+                            ListItem::new(format!(
+                                "[{}] {}",
+                                string(preset, "_kind"),
+                                string(preset, "name")
+                            ))
+                        })
+                        .collect();
+                    frame.render_stateful_widget(
+                        List::new(items).block(block).highlight_style(highlight),
+                        body,
+                        &mut ListState::default().with_selected(Some(self.selected)),
+                    );
+                }
                 footer = self
                     .tr(
                         "Enter Использовать  E Переименовать  Delete Удалить  Esc Назад",
@@ -2454,29 +2628,40 @@ impl App {
             "history" => {
                 let entries = self.history_entries().unwrap_or_default();
                 self.selected = self.selected.min(entries.len().saturating_sub(1));
-                let items: Vec<_> = entries
-                    .iter()
-                    .map(|e| {
-                        ListItem::new(format!(
-                            "{} {} {} → {}",
-                            string(e, "time"),
-                            string(e, "status"),
-                            string(e, "source"),
-                            string(e, "target")
-                        ))
-                    })
-                    .collect();
-                frame.render_stateful_widget(
-                    List::new(items)
-                        .block(
-                            Block::default()
-                                .borders(Borders::ALL)
-                                .title(self.tr(" История ", " History ")),
-                        )
-                        .highlight_style(highlight),
-                    body,
-                    &mut ListState::default().with_selected(Some(self.selected)),
-                );
+                let block = Block::default()
+                    .borders(Borders::ALL)
+                    .title(self.tr(" История ", " History "));
+                if entries.is_empty() {
+                    let empty = if self.history_query.is_empty() {
+                        self.tr("История пуста", "History is empty")
+                    } else {
+                        self.tr("Ничего не найдено", "No matching entries")
+                    };
+                    frame.render_widget(
+                        Paragraph::new(empty)
+                            .style(base_style.fg(colors.muted))
+                            .block(block),
+                        body,
+                    );
+                } else {
+                    let items: Vec<_> = entries
+                        .iter()
+                        .map(|e| {
+                            ListItem::new(format!(
+                                "{} {} {} → {}",
+                                string(e, "time"),
+                                string(e, "status"),
+                                string(e, "source"),
+                                string(e, "target")
+                            ))
+                        })
+                        .collect();
+                    frame.render_stateful_widget(
+                        List::new(items).block(block).highlight_style(highlight),
+                        body,
+                        &mut ListState::default().with_selected(Some(self.selected)),
+                    );
+                }
                 footer = self
                     .tr(
                         "/ Поиск  R Повторить  Delete Удалить запись  C Очистить  Esc Назад",
@@ -2486,33 +2671,66 @@ impl App {
             }
             "editor" => {
                 let input = self.editor.pipeline.inputs.join(", ");
-                let mut lines = vec![
-                    Line::from(format!("Input: {input}")),
-                    Line::from(format!("Output: {}", self.editor.pipeline.output.path)),
+                let regions = Layout::default()
+                    .constraints([Constraint::Length(5), Constraint::Min(1)])
+                    .split(body);
+                let header = vec![
+                    Line::from(format!("{}: {input}", self.tr("Вход", "Input"))),
                     Line::from(format!(
-                        "Target MB: {}",
+                        "{}: {}",
+                        self.tr("Выход", "Output"),
+                        self.editor.pipeline.output.path
+                    )),
+                    Line::from(format!(
+                        "{}: {}",
+                        self.tr("Целевой МБ", "Target MB"),
                         self.editor.pipeline.output.target_megabytes
                     )),
-                    Line::from(""),
                 ];
-                for (index, op) in self.editor.pipeline.operations.iter().enumerate() {
-                    lines.push(Line::styled(
-                        format!("{}. {} {}", index + 1, op.kind, op.config),
-                        if index == self.selected {
-                            highlight
-                        } else {
-                            Style::default()
-                        },
-                    ));
-                }
                 frame.render_widget(
-                    Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+                    Paragraph::new(header).block(
                         Block::default()
                             .borders(Borders::ALL)
                             .title(format!(" {} ", self.editor.name)),
                     ),
-                    body,
+                    regions[0],
                 );
+                let ops_block = Block::default()
+                    .borders(Borders::ALL)
+                    .title(self.tr(" Операции ", " Operations "));
+                if self.editor.pipeline.operations.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(self.tr(
+                            "Нет операций — нажмите A, чтобы добавить",
+                            "No operations — press A to add",
+                        ))
+                        .style(base_style.fg(colors.muted))
+                        .block(ops_block),
+                        regions[1],
+                    );
+                } else {
+                    self.selected = self
+                        .selected
+                        .min(self.editor.pipeline.operations.len().saturating_sub(1));
+                    let items: Vec<_> = self
+                        .editor
+                        .pipeline
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .map(|(index, op)| {
+                            ListItem::new(format!("{}. {} {}", index + 1, op.kind, op.config))
+                        })
+                        .collect();
+                    frame.render_stateful_widget(
+                        List::new(items)
+                            .block(ops_block)
+                            .highlight_style(highlight)
+                            .highlight_symbol("› "),
+                        regions[1],
+                        &mut ListState::default().with_selected(Some(self.selected)),
+                    );
+                }
                 footer=self.tr("I Файлы  A Добавить  E Изменить  [ ] Порядок  Del Удалить\nS/L Проект  M Размер  P Набор  V Превью  Ctrl+Z/Y  Enter Экспорт","I Files  A Add  E Edit  [ ] Reorder  Del Remove\nS/L Project  M Size  P Preset  V Preview  Ctrl+Z/Y  Enter Export").into();
             }
             "add-operation" => {
@@ -2525,7 +2743,11 @@ impl App {
                     .collect();
                 frame.render_stateful_widget(
                     List::new(items)
-                        .block(Block::default().borders(Borders::ALL).title(" Operation "))
+                        .block(
+                            Block::default()
+                                .borders(Borders::ALL)
+                                .title(self.tr(" Операция ", " Operation ")),
+                        )
                         .highlight_style(highlight),
                     body,
                     &mut ListState::default().with_selected(Some(self.selected)),
@@ -2534,14 +2756,40 @@ impl App {
             "ranges" => {
                 if let Some(ranges) = &self.ranges {
                     let levels: Vec<char> = " ▁▂▃▄▅▆▇█".chars().collect();
+                    let wave_len = ranges.wave.len();
+                    let cursor_idx = if ranges.duration > 0.0 && wave_len > 0 {
+                        Some(
+                            ((ranges.cursor / ranges.duration) * wave_len.saturating_sub(1) as f64)
+                                .round()
+                                .clamp(0.0, wave_len.saturating_sub(1) as f64)
+                                as usize,
+                        )
+                    } else {
+                        None
+                    };
                     let waveform: String = ranges
                         .wave
                         .iter()
-                        .map(|v| levels[(v * 8.0).round().clamp(0.0, 8.0) as usize])
+                        .enumerate()
+                        .map(|(i, v)| {
+                            if Some(i) == cursor_idx {
+                                '│'
+                            } else {
+                                levels[(v * 8.0).round().clamp(0.0, 8.0) as usize]
+                            }
+                        })
                         .collect();
+                    let start_label = match ranges.start {
+                        Some(start) => format!("{start:.3}s"),
+                        None => self.tr("не отмечено", "not set").into(),
+                    };
                     let mut text = format!(
-                        "{}\n\n{:.3} / {:.3}s    {:.3} fps\nStart: {:?}\n\n{waveform}\n\n",
-                        ranges.input, ranges.cursor, ranges.duration, ranges.fps, ranges.start
+                        "{}\n\n{:.3} / {:.3}s    {:.3} fps\n{}: {start_label}\n\n{waveform}\n\n",
+                        ranges.input,
+                        ranges.cursor,
+                        ranges.duration,
+                        ranges.fps,
+                        self.tr("Начало", "Start"),
                     );
                     for (index, (start, end)) in ranges.ranges.iter().enumerate() {
                         text.push_str(&format!("{}. {start:.3} .. {end:.3}\n", index + 1));
@@ -2550,12 +2798,12 @@ impl App {
                         Paragraph::new(text).wrap(Wrap { trim: false }).block(
                             Block::default()
                                 .borders(Borders::ALL)
-                                .title(" Ranges / waveform "),
+                                .title(self.tr(" Фрагменты / волна ", " Ranges / waveform ")),
                         ),
                         body,
                     );
                 }
-                footer=self.tr("←→ Кадр  ↑↓ Секунда  I Начало  O Конец  D Удалить\nG Перейти  Ctrl+Z/Y Отмена/повтор  Enter Экспорт","←→ Frame  ↑↓ Second  I Start  O End  D Remove\nG Jump  Ctrl+Z/Y Undo/redo  Enter Export").into();
+                footer=self.tr("←→ Кадр  ↑↓ Секунда  I Начало  O Конец  D Удалить\nHome/End Края  G Перейти  Ctrl+Z/Y Отмена/повтор  Enter Экспорт","←→ Frame  ↑↓ Second  I Start  O End  D Remove\nHome/End Edges  G Jump  Ctrl+Z/Y Undo/redo  Enter Export").into();
             }
             _ => frame.render_widget(
                 Paragraph::new(self.text.clone())
@@ -2735,7 +2983,7 @@ impl App {
                 frame.render_widget(
                     Paragraph::new(format!("⚠ {first}"))
                         .wrap(Wrap { trim: true })
-                        .style(base_style.fg(ratatui::style::Color::Yellow)),
+                        .style(base_style.fg(colors.warning)),
                     layout[2],
                 );
             } else {
@@ -2748,7 +2996,7 @@ impl App {
                 popup.y = body.y + body.height.saturating_sub(3) / 2;
                 let block = Block::bordered().title(self.field_label(&form.action, &field.key));
                 let inner = block.inner(popup);
-                let (value, cursor_column) = if field.secret() {
+                let (value, cursor_column) = if field.secret() && !input.reveal_secret {
                     ("•".repeat(input.characters.len()), input.cursor)
                 } else {
                     let value: String = input.characters.iter().collect();
@@ -2775,10 +3023,17 @@ impl App {
                 }
                 frame.render_widget(Clear, layout[2]);
                 frame.render_widget(
-                    Paragraph::new(self.tr(
-                        "Enter Подтвердить  Esc Отмена  Ctrl+U Очистить",
-                        "Enter Confirm  Esc Cancel  Ctrl+U Clear",
-                    ))
+                    Paragraph::new(if field.secret() {
+                        self.tr(
+                            "Enter Подтвердить  Esc Отмена  Ctrl+V Вставить  Ctrl+T Показать  Ctrl+U Очистить",
+                            "Enter Confirm  Esc Cancel  Ctrl+V Paste  Ctrl+T Reveal  Ctrl+U Clear",
+                        )
+                    } else {
+                        self.tr(
+                            "Enter Подтвердить  Esc Отмена  Ctrl+V Вставить  Ctrl+U Очистить",
+                            "Enter Confirm  Esc Cancel  Ctrl+V Paste  Ctrl+U Clear",
+                        )
+                    })
                     .style(style),
                     layout[2],
                 );
@@ -2980,9 +3235,19 @@ impl App {
             frame.render_widget(Clear, popup);
             frame.render_widget(Block::default().style(base_style), popup);
             frame.render_widget(
-                Paragraph::new(format!("{text}\n\nEnter / Y — Yes    Esc / N — No"))
-                    .wrap(Wrap { trim: false })
-                    .block(Block::default().borders(Borders::ALL).title(" Confirm ")),
+                Paragraph::new(format!(
+                    "{text}\n\n{}",
+                    self.tr(
+                        "Enter / Д / Y — Да    Esc / Н / N — Нет",
+                        "Enter / Y — Yes    Esc / N — No",
+                    )
+                ))
+                .wrap(Wrap { trim: false })
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(self.tr(" Подтверждение ", " Confirm ")),
+                ),
                 popup,
             );
         }
@@ -3062,10 +3327,12 @@ async fn run_with_action(action: Option<&str>) -> Result<()> {
                 .unwrap_or_default();
             let changed = stamp != previous_image;
             if changed && !previous_image.is_empty() {
-                execute!(
-                    io::stdout(),
-                    crossterm::style::Print("\x1b_Ga=d,d=A;\x1b\\")
-                )?;
+                if string(&app.cfg, "logo_protocol") != "iterm2" {
+                    execute!(
+                        io::stdout(),
+                        crossterm::style::Print("\x1b_Ga=d,d=A;\x1b\\")
+                    )?;
+                }
                 terminal.clear()?;
             }
             terminal.draw(|frame| app.draw(frame))?;
@@ -3078,6 +3345,7 @@ async fn run_with_action(action: Option<&str>) -> Result<()> {
             }
             for task in app.queue.list() {
                 if task.finalized && announced.insert(task.id) {
+                    app.invalidate_history();
                     if config::boolean(&app.cfg, "notify_bell") {
                         print!("\x07");
                         io::stdout().flush()?;
@@ -3099,11 +3367,16 @@ async fn run_with_action(action: Option<&str>) -> Result<()> {
                     }
                 }
             }
-            if event::poll(Duration::from_millis(100))?
-                && let Event::Key(key) = event::read()?
-                && let Err(error) = app.key(key)
-            {
-                app.error = Some(format!("{error:#}"));
+            if event::poll(Duration::from_millis(100))? {
+                match event::read()? {
+                    Event::Key(key) => {
+                        if let Err(error) = app.key(key) {
+                            app.error = Some(format!("{error:#}"));
+                        }
+                    }
+                    Event::Resize(..) => {}
+                    _ => {}
+                }
             }
         }
         Ok(())
@@ -3935,5 +4208,69 @@ mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
             .unwrap();
         assert!(app.form.is_none());
+    }
+
+    #[test]
+    fn text_input_supports_word_editing_and_secret_toggle() {
+        let mut input = TextInput::new("one two three");
+        input.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(input.characters.iter().collect::<String>(), "one two ");
+        input.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(input.cursor, 0);
+        input.key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL));
+        assert_eq!(input.cursor, 4);
+        input.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        assert_eq!(input.cursor, input.characters.len());
+        assert!(!input.reveal_secret);
+        input.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(input.reveal_secret);
+        input.insert_text("four\nfive");
+        assert_eq!(
+            input.characters.iter().collect::<String>(),
+            "one two fourfive"
+        );
+    }
+
+    #[test]
+    fn down_navigation_clamps_and_ranges_show_cursor_and_clean_start() {
+        let mut app = app();
+        for _ in 0..25 {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
+                .unwrap();
+        }
+        let max_home = actions().iter().filter(|a| a.category == app.tab).count() - 1;
+        assert_eq!(app.selected, max_home);
+
+        app.ranges = Some(Ranges {
+            input: "clip.mp4".into(),
+            cursor: 5.0,
+            start: None,
+            duration: 10.0,
+            fps: 25.0,
+            ranges: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            wave: vec![0.2; 11],
+        });
+        app.screen = "ranges".into();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Start: not set"));
+        assert!(!rendered.contains("None"));
+        assert!(rendered.contains('│'));
+
+        app.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(app.ranges.as_ref().unwrap().cursor, 10.0);
+        app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(app.ranges.as_ref().unwrap().cursor, 0.0);
     }
 }
