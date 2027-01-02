@@ -252,6 +252,7 @@ impl eframe::App for MediaGuiApp {
                             egui::Id::new(("sidebar_nav", target as u8)),
                             icon,
                             &label,
+                            target.shortcut_label(),
                             row_width,
                             main_active_view == target,
                             icon_only,
@@ -276,6 +277,7 @@ impl eframe::App for MediaGuiApp {
                             egui::Id::new(("sidebar_nav", View::Doctor as u8)),
                             Icon::Cpu,
                             &doctor_label,
+                            View::Doctor.shortcut_label(),
                             row_width,
                             main_active_view == View::Doctor,
                             icon_only,
@@ -372,13 +374,19 @@ impl eframe::App for MediaGuiApp {
                     let mut hover_shapes: Vec<egui::Shape> = Vec::new();
                     let mut tab_rects: Vec<(SettingsTab, egui::Rect)> = Vec::with_capacity(5);
 
-                    for (tab, icon, label) in settings_items {
+                    for (idx, (tab, icon, label)) in settings_items.into_iter().enumerate() {
+                        let shortcut = if cfg!(target_os = "macos") {
+                            format!("⌘{}", idx + 1)
+                        } else {
+                            format!("Ctrl+{}", idx + 1)
+                        };
                         let (rect, response) = sidebar_nav_button(
                             &mut settings_ui,
                             &palette,
                             egui::Id::new(("sidebar_settings_nav", tab as u8)),
                             icon,
                             &label,
+                            &shortcut,
                             row_width,
                             self.settings_tab == tab,
                             icon_only,
@@ -576,6 +584,7 @@ fn sidebar_nav_button(
     id: egui::Id,
     icon: Icon,
     label: &str,
+    shortcut: &str,
     width: f32,
     active: bool,
     icon_only: bool,
@@ -646,7 +655,13 @@ fn sidebar_nav_button(
     }
 
     let response = if icon_only && interactive {
-        response.on_hover_text(label)
+        if shortcut.is_empty() {
+            response.on_hover_text(label)
+        } else {
+            response.on_hover_text(format!("{label} ({shortcut})"))
+        }
+    } else if interactive && !shortcut.is_empty() {
+        response.on_hover_text(shortcut)
     } else {
         response
     };
@@ -773,14 +788,19 @@ fn sidebar_settings_back_button(
         }
     }
 
-    if icon_only {
-        response.on_hover_text(if in_settings {
-            back_label
-        } else {
-            settings_label
-        })
+    let tooltip = if in_settings {
+        format!("{back_label} (Esc)")
     } else {
-        response
+        format!("{settings_label} ({})", View::Settings.shortcut_label())
+    };
+    if icon_only {
+        response.on_hover_text(tooltip)
+    } else {
+        response.on_hover_text(if in_settings {
+            "Esc".to_string()
+        } else {
+            View::Settings.shortcut_label().to_string()
+        })
     }
 }
 
@@ -805,46 +825,138 @@ fn with_alpha(color: Color32, factor: f32) -> Color32 {
 }
 
 fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
+    let wants_input = context.wants_keyboard_input();
+    let has_modal = app.has_open_modal();
+
     let mut open_palette = false;
     let mut open_history = false;
+    let mut open_presets = false;
+    let mut toggle_settings = false;
     let mut toggle_sidebar = false;
-    let mut close_modals = false;
+    let mut refresh = false;
+    let mut tab_step: Option<bool> = None;
+    let mut nav_index: Option<usize> = None;
+    let mut escape = false;
 
-    context.input(|input| {
-        if input.modifiers.shift && input.key_pressed(egui::Key::P) {
+    context.input_mut(|input| {
+        let cmd_or_ctrl = input.modifiers.command || input.modifiers.ctrl;
+
+        // Tab switching (always works with Ctrl+Tab / Ctrl+Shift+Tab when no modal is open;
+        // plain Tab / Shift+Tab works whenever no text input has focus).
+        if !has_modal {
+            if input.consume_key(
+                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                egui::Key::Tab,
+            ) {
+                tab_step = Some(false);
+            } else if input.consume_key(egui::Modifiers::CTRL, egui::Key::Tab) {
+                tab_step = Some(true);
+            } else if !wants_input {
+                if input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
+                    tab_step = Some(false);
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                    tab_step = Some(true);
+                }
+            }
+        }
+
+        // Global shortcuts
+        if (input.modifiers.shift && input.key_pressed(egui::Key::P))
+            || (cmd_or_ctrl && input.key_pressed(egui::Key::P))
+        {
             open_palette = true;
         }
-        if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::P) {
-            open_palette = true;
-        }
-        if input.modifiers.shift && input.key_pressed(egui::Key::H) {
+        if input.modifiers.shift && !cmd_or_ctrl && input.key_pressed(egui::Key::H) {
             open_history = true;
         }
-        if (input.modifiers.ctrl || input.modifiers.command) && input.key_pressed(egui::Key::B) {
+        if cmd_or_ctrl && input.modifiers.shift && input.key_pressed(egui::Key::I) {
+            open_presets = true;
+        }
+        if cmd_or_ctrl && input.key_pressed(egui::Key::Comma) {
+            toggle_settings = true;
+        }
+        if cmd_or_ctrl && input.key_pressed(egui::Key::B) {
             toggle_sidebar = true;
         }
+        if (cmd_or_ctrl && input.key_pressed(egui::Key::R)) || input.key_pressed(egui::Key::F5) {
+            refresh = true;
+        }
         if input.key_pressed(egui::Key::Escape) {
-            close_modals = true;
+            escape = true;
+        }
+
+        // Number shortcuts: Ctrl/Cmd + 1..8 (and 1..5 in Settings)
+        if cmd_or_ctrl && !input.modifiers.shift {
+            const NUM_KEYS: [egui::Key; 8] = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+            ];
+            for (idx, key) in NUM_KEYS.iter().enumerate() {
+                if input.key_pressed(*key) {
+                    nav_index = Some(idx);
+                    break;
+                }
+            }
         }
     });
 
-    if open_palette && !context.wants_keyboard_input() {
+    if let Some(forward) = tab_step {
+        app.step_tab(forward);
+        context.request_repaint();
+    }
+    if let Some(idx) = nav_index
+        && !has_modal
+    {
+        if app.view == View::Settings {
+            if let Some(&tab) = SettingsTab::ALL.get(idx) {
+                app.switch_settings_tab(tab);
+                context.request_repaint();
+            }
+        } else if let Some(&view) = View::MAIN_NAV.get(idx) {
+            app.switch_view(view);
+            context.request_repaint();
+        }
+    }
+    if open_palette && (!wants_input || app.palette_open) {
         app.palette_open = !app.palette_open;
         app.palette_query.clear();
     }
-    if open_history && !context.wants_keyboard_input() {
+    if open_history && !wants_input && !has_modal {
         app.switch_view(View::History);
         context.request_repaint();
     }
-    if toggle_sidebar && !context.wants_keyboard_input() {
+    if open_presets && !has_modal {
+        app.switch_view(View::Presets);
+        context.request_repaint();
+    }
+    if toggle_settings && !has_modal {
+        app.toggle_settings();
+        context.request_repaint();
+    }
+    if toggle_sidebar && !wants_input && !has_modal {
         app.sidebar_collapsed = !app.sidebar_collapsed;
     }
-    if close_modals {
-        app.palette_open = false;
-        app.log_dialog_task_id = None;
-        app.preset_editor.open = false;
-        app.editor.json_dialog_open = false;
-        app.editor.action_presets_open = false;
-        app.editor.batch_open = false;
+    if refresh && !has_modal {
+        app.refresh_current_view();
+        context.request_repaint();
+    }
+    if escape {
+        if has_modal {
+            app.palette_open = false;
+            app.log_dialog_task_id = None;
+            app.preset_editor.open = false;
+            app.editor.json_dialog_open = false;
+            app.editor.action_presets_open = false;
+            app.editor.batch_open = false;
+        } else if app.view == View::Settings {
+            app.switch_view(app.prev_view);
+            context.request_repaint();
+        }
     }
 }

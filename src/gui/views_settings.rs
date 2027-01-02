@@ -892,44 +892,71 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
     let palette = app.palette;
     let mut open = app.palette_open;
 
-    let commands: Vec<(String, ViewAction)> = vec![
+    let mod_key = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl+"
+    };
+    let commands: Vec<(String, String, ViewAction)> = vec![
         (
             app.i18n.tr("slotsTitle").to_string(),
+            View::Home.shortcut_label().to_string(),
             ViewAction::Switch(View::Home),
         ),
         (
             app.i18n.tr("taskQueue").to_string(),
+            View::Queue.shortcut_label().to_string(),
             ViewAction::Switch(View::Queue),
         ),
         (
             app.i18n.tr("libraryTitle").to_string(),
+            View::Library.shortcut_label().to_string(),
             ViewAction::Switch(View::Library),
         ),
         (
             app.i18n.tr("editorTitle").to_string(),
+            View::Workspace.shortcut_label().to_string(),
             ViewAction::Switch(View::Workspace),
         ),
         (
             app.i18n.tr("convertTitle").to_string(),
+            View::Convert.shortcut_label().to_string(),
             ViewAction::Switch(View::Convert),
         ),
         (
             app.i18n.tr("presetsTitle").to_string(),
+            View::Presets.shortcut_label().to_string(),
             ViewAction::Switch(View::Presets),
         ),
         (
+            app.i18n.tr("historyNav").to_string(),
+            View::History.shortcut_label().to_string(),
+            ViewAction::Switch(View::History),
+        ),
+        (
             app.i18n.tr("systemTitle").to_string(),
+            View::Doctor.shortcut_label().to_string(),
             ViewAction::Switch(View::Doctor),
         ),
         (
             app.i18n.tr("settingsTitle").to_string(),
+            View::Settings.shortcut_label().to_string(),
             ViewAction::Switch(View::Settings),
         ),
         (
-            app.i18n.tr("historyNav").to_string(),
-            ViewAction::Switch(View::History),
+            if app.i18n.is_russian() {
+                "Свернуть / развернуть меню".to_string()
+            } else {
+                "Toggle sidebar".to_string()
+            },
+            format!("{mod_key}B"),
+            ViewAction::ToggleSidebar,
         ),
-        (app.i18n.tr("refresh").to_string(), ViewAction::RefreshAll),
+        (
+            app.i18n.tr("refresh").to_string(),
+            format!("{mod_key}R"),
+            ViewAction::RefreshAll,
+        ),
     ];
 
     egui::Window::new(app.i18n.tr("paletteTitle"))
@@ -950,19 +977,27 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
             let needle = app.palette_query.trim().to_lowercase();
             let mut action_to_run: Option<ViewAction> = None;
 
-            for (label, action) in commands {
+            for (label, shortcut, action) in commands {
                 if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
                     continue;
                 }
-                if ui.selectable_label(false, label).clicked() {
-                    action_to_run = Some(action);
-                }
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(false, label).clicked() {
+                        action_to_run = Some(action);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(shortcut).small().color(palette.muted));
+                    });
+                });
             }
 
             if let Some(action) = action_to_run {
                 match action {
                     ViewAction::Switch(view) => {
                         app.switch_view(view);
+                    }
+                    ViewAction::ToggleSidebar => {
+                        app.sidebar_collapsed = !app.sidebar_collapsed;
                     }
                     ViewAction::RefreshAll => {
                         app.refresh_library();
@@ -976,11 +1011,23 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
                 app.palette_query.clear();
             }
 
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.label(
-                RichText::new(app.i18n.tr("paletteHint"))
-                    .small()
-                    .color(palette.muted),
+                RichText::new(format!(
+                    "Tab / Shift+Tab — {}  ·  Esc — {}",
+                    if app.i18n.is_russian() {
+                        "вкладки"
+                    } else {
+                        "tabs"
+                    },
+                    if app.i18n.is_russian() {
+                        "закрыть"
+                    } else {
+                        "close"
+                    },
+                ))
+                .small()
+                .color(palette.muted),
             );
         });
 
@@ -992,6 +1039,7 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
 #[derive(Clone, Copy)]
 enum ViewAction {
     Switch(View),
+    ToggleSidebar,
     RefreshAll,
 }
 

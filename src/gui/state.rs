@@ -27,6 +27,17 @@ pub enum View {
 }
 
 impl View {
+    pub const MAIN_NAV: [View; 8] = [
+        View::Home,
+        View::Queue,
+        View::Library,
+        View::Workspace,
+        View::Convert,
+        View::Presets,
+        View::History,
+        View::Doctor,
+    ];
+
     pub fn title_key(self) -> &'static str {
         match self {
             View::Home => "slotsTitle",
@@ -38,6 +49,48 @@ impl View {
             View::History => "history",
             View::Doctor => "systemTitle",
             View::Settings => "settingsTitle",
+        }
+    }
+
+    pub fn step_main(self, forward: bool) -> View {
+        let len = Self::MAIN_NAV.len();
+        let idx = Self::MAIN_NAV
+            .iter()
+            .position(|&view| view == self)
+            .unwrap_or(0);
+        let next = if forward {
+            (idx + 1) % len
+        } else {
+            (idx + len - 1) % len
+        };
+        Self::MAIN_NAV[next]
+    }
+
+    pub fn shortcut_label(self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            match self {
+                View::Home => "⌘1",
+                View::Queue => "⌘2",
+                View::Library => "⌘3",
+                View::Workspace => "⌘4",
+                View::Convert => "⌘5",
+                View::Presets => "⌘6",
+                View::History => "⌘7",
+                View::Doctor => "⌘8",
+                View::Settings => "⌘,",
+            }
+        } else {
+            match self {
+                View::Home => "Ctrl+1",
+                View::Queue => "Ctrl+2",
+                View::Library => "Ctrl+3",
+                View::Workspace => "Ctrl+4",
+                View::Convert => "Ctrl+5",
+                View::Presets => "Ctrl+6",
+                View::History => "Ctrl+7",
+                View::Doctor => "Ctrl+8",
+                View::Settings => "Ctrl+,",
+            }
         }
     }
 }
@@ -73,6 +126,27 @@ pub enum SettingsTab {
     Network,
     Tools,
     Interface,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 5] = [
+        SettingsTab::General,
+        SettingsTab::Codecs,
+        SettingsTab::Network,
+        SettingsTab::Tools,
+        SettingsTab::Interface,
+    ];
+
+    pub fn step(self, forward: bool) -> SettingsTab {
+        let len = Self::ALL.len();
+        let idx = Self::ALL.iter().position(|&tab| tab == self).unwrap_or(0);
+        let next = if forward {
+            (idx + 1) % len
+        } else {
+            (idx + len - 1) % len
+        };
+        Self::ALL[next]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -589,6 +663,45 @@ impl MediaGuiApp {
         }
     }
 
+    pub fn has_open_modal(&self) -> bool {
+        self.palette_open
+            || self.log_dialog_task_id.is_some()
+            || self.preset_editor.open
+            || self.editor.json_dialog_open
+            || self.editor.action_presets_open
+            || self.editor.batch_open
+    }
+
+    pub fn step_tab(&mut self, forward: bool) {
+        if self.view == View::Settings {
+            self.switch_settings_tab(self.settings_tab.step(forward));
+        } else {
+            self.switch_view(self.view.step_main(forward));
+        }
+    }
+
+    pub fn toggle_settings(&mut self) {
+        if self.view == View::Settings {
+            self.switch_view(self.prev_view);
+        } else {
+            self.switch_view(View::Settings);
+        }
+    }
+
+    pub fn refresh_current_view(&mut self) {
+        match self.view {
+            View::Library => self.refresh_library(),
+            View::Convert => self.refresh_convert_browse(),
+            View::Workspace => self.refresh_editor_browse(),
+            View::History => self.refresh_history(),
+            View::Doctor => self.check_dependencies(),
+            _ => {
+                self.refresh_library();
+                self.refresh_history();
+            }
+        }
+    }
+
     pub fn toast(&mut self, message: impl Into<String>, is_error: bool) {
         let now = Instant::now();
         self.toasts.retain(|toast| toast.expires_at > now);
@@ -933,4 +1046,27 @@ pub fn localized_field(item: &Value, base: &str, is_russian: bool) -> String {
         return fallback;
     }
     config::string(item, "id")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SettingsTab, View};
+
+    #[test]
+    fn view_tab_stepping_cycles_in_sidebar_order() {
+        assert_eq!(View::Home.step_main(true), View::Queue);
+        assert_eq!(View::Doctor.step_main(true), View::Home);
+        assert_eq!(View::Home.step_main(false), View::Doctor);
+        assert_eq!(View::Queue.step_main(false), View::Home);
+        // Settings is outside MAIN_NAV, stepping starts from index 0 (Home).
+        assert_eq!(View::Settings.step_main(true), View::Queue);
+    }
+
+    #[test]
+    fn settings_tab_stepping_cycles_and_wraps() {
+        assert_eq!(SettingsTab::General.step(true), SettingsTab::Codecs);
+        assert_eq!(SettingsTab::Interface.step(true), SettingsTab::General);
+        assert_eq!(SettingsTab::General.step(false), SettingsTab::Interface);
+        assert_eq!(SettingsTab::Codecs.step(false), SettingsTab::General);
+    }
 }
