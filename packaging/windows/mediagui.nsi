@@ -1,9 +1,9 @@
 ; MediaGUI native Windows installer (NSIS MUI2)
 ; Build example:
-;   makensis /DVERSION=2.1 /DARCH=x64 /DBUNDLE_DIR=npm\bin\win32-x64 /DOUT_FILE=dist\MediaGUI-Setup-2.1-x64.exe packaging\windows\mediagui.nsi
+;   makensis /DVERSION=2.1.1 /DARCH=x64 /DBUNDLE_DIR=npm\bin\win32-x64 /DOUT_FILE=dist\MediaGUI-Setup-2.1.1-x64.exe packaging\windows\mediagui.nsi
 
 !ifndef VERSION
-  !define VERSION "2.1"
+  !define VERSION "2.1.1"
 !endif
 !ifndef ARCH
   !define ARCH "x64"

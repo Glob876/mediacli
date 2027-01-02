@@ -1,6 +1,6 @@
 # MediaGUI macOS packages
 
-Unsigned native `.app` bundles for MediaGUI 2.1 (Rust/egui), distributed as a
+Unsigned native `.app` bundles for MediaGUI 2.1.1 (Rust/egui), distributed as a
 zip and a `.dmg`. Each bundle contains:
 
 - `MediaGUI.app/Contents/MacOS/mediacli` plus `ffmpeg`, `ffprobe` and `deno`

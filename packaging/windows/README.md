@@ -20,10 +20,10 @@ and [NSIS](https://nsis.sourceforge.io/) (`makensis` in `PATH`):
 ```powershell
 mkdir dist -Force
 makensis `
-  /DVERSION=2.1 `
+  /DVERSION=2.1.1 `
   /DARCH=x64 `
   /DBUNDLE_DIR="$PWD\npm\bin\win32-x64" `
-  /DOUT_FILE="$PWD\dist\MediaGUI-Setup-2.1-x64.exe" `
+  /DOUT_FILE="$PWD\dist\MediaGUI-Setup-2.1.1-x64.exe" `
   packaging\windows\mediagui.nsi
 ```
 

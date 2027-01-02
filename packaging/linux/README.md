@@ -1,6 +1,6 @@
 # MediaGUI Linux packages
 
-Portable native packages for MediaGUI 2.1 (Rust/egui). Each package contains:
+Portable native packages for MediaGUI 2.1.1 (Rust/egui). Each package contains:
 
 - `mediacli` (CLI, TUI and MediaGUI)
 - `ffmpeg`, `ffprobe`, `deno`
