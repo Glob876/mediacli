@@ -283,14 +283,10 @@ impl TextInput {
     }
 
     fn move_word_right(&mut self) {
-        while self.cursor < self.characters.len()
-            && !self.characters[self.cursor].is_whitespace()
-        {
+        while self.cursor < self.characters.len() && !self.characters[self.cursor].is_whitespace() {
             self.cursor += 1;
         }
-        while self.cursor < self.characters.len()
-            && self.characters[self.cursor].is_whitespace()
-        {
+        while self.cursor < self.characters.len() && self.characters[self.cursor].is_whitespace() {
             self.cursor += 1;
         }
     }
@@ -1681,10 +1677,7 @@ impl App {
                     if ["download", "playlist", "audio-download"]
                         .contains(&form.action.as_str())
                         || (form.action == "download-wizard"
-                            && self
-                                .download_wizard
-                                .as_ref()
-                                .is_some_and(|w| w.step == 2)) =>
+                            && self.download_wizard.as_ref().is_some_and(|w| w.step == 2)) =>
                 {
                     let mut fields = json!({});
                     for field in &form.fields {
@@ -2363,8 +2356,8 @@ impl App {
             return String::new();
         }
         static LOGOS: OnceLock<Value> = OnceLock::new();
-        let logos =
-            LOGOS.get_or_init(|| serde_json::from_str(include_str!("../resources/logos.json")).unwrap());
+        let logos = LOGOS
+            .get_or_init(|| serde_json::from_str(include_str!("../resources/logos.json")).unwrap());
         let preset = string(&self.cfg, "logo_ascii_preset");
         logos[&preset]
             .as_array()
@@ -2574,9 +2567,11 @@ impl App {
                             Paragraph::new(text)
                                 .scroll((self.scroll, 0))
                                 .wrap(Wrap { trim: false })
-                                .block(Block::default().borders(Borders::ALL).title(
-                                    self.tr(" Задача / журнал ", " Task / logs "),
-                                )),
+                                .block(
+                                    Block::default()
+                                        .borders(Borders::ALL)
+                                        .title(self.tr(" Задача / журнал ", " Task / logs ")),
+                                ),
                             regions[1],
                         );
                     }
