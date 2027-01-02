@@ -127,7 +127,7 @@ jobs:
         shell: pwsh
         run: |
           $guiSource = Get-Content -Raw "src/gui/mod.rs"
-          $version = if ($guiSource -match 'with_title\("MediaGUI ([^"]+)"\)') { $matches[1] } else { "2.1" }
+          $version = if ($guiSource -match 'with_title\("MediaGUI ([^"]+)"\)') { $matches[1] } else { "2.1.1" }
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           $bundleDir = Join-Path $PWD "npm\bin\win32-${{ matrix.arch }}"
           $outFile = Join-Path $PWD "dist\MediaGUI-Setup-$version-${{ matrix.arch }}.exe"

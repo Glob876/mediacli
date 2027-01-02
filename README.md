@@ -254,7 +254,7 @@ Endpoints: `GET /api/status`, `POST /api/downloads`, `GET /api/tasks`,
 `POST /api/config/reset` (заводские, как в TUI). Without `MEDIACLI_TOKEN` (or
 `--token`) auth is disabled — dev mode only.
 
-## 🖥️ MediaGUI 2.1
+## 🖥️ MediaGUI 2.1.1
 
 MediaGUI работает на том же ядре, что и MediaCLI. Настройки, пресеты и история
 общие для терминала и графического интерфейса.
@@ -263,7 +263,7 @@ MediaGUI работает на том же ядре, что и MediaCLI. Нас�
 ./run.sh --gui             # сборка и запуск из корня проекта
 ```
 
-Готовые пакеты MediaGUI 2.1:
+Готовые пакеты MediaGUI 2.1.1:
 
 - Windows: `MediaGUI-Setup-<version>-x64.exe`, `MediaGUI-Setup-<version>-arm64.exe`
 - Linux: `MediaGUI-<version>-linux-x64.AppImage` / `.tar.gz` и то же для `arm64`

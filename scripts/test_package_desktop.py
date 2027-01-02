@@ -11,7 +11,7 @@ spec.loader.exec_module(package)
 
 class PackageDesktopTests(unittest.TestCase):
     def test_gui_version_matches_window_title(self):
-        self.assertEqual(package.gui_version(), "2.1")
+        self.assertEqual(package.gui_version(), "2.1.1")
 
     def test_bundle_requires_media_tools_and_rejects_ytdlp(self):
         with tempfile.TemporaryDirectory() as temporary:

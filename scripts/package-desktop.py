@@ -34,7 +34,7 @@ REQUIRED_TOOLS = ("mediacli", "ffmpeg", "ffprobe", "deno")
 def gui_version() -> str:
     source = (ROOT / "src/gui/mod.rs").read_text(encoding="utf-8")
     match = re.search(r'with_title\("MediaGUI ([^"]+)"\)', source)
-    return match.group(1) if match else "2.1"
+    return match.group(1) if match else "2.1.1"
 
 
 def require_bundle(bundle: Path) -> None:
