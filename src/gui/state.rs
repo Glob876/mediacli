@@ -21,6 +21,7 @@ pub enum View {
     Workspace,
     Convert,
     Presets,
+    History,
     Doctor,
     Settings,
 }
@@ -34,6 +35,7 @@ impl View {
             View::Workspace => "editorTitle",
             View::Convert => "convertTitle",
             View::Presets => "presetsTitle",
+            View::History => "history",
             View::Doctor => "systemTitle",
             View::Settings => "settingsTitle",
         }
@@ -99,6 +101,48 @@ pub enum InspectorTab {
     Streams,
     Format,
     Raw,
+}
+
+pub struct SlidingIndicator<T> {
+    pub active: T,
+    pub from_y: f32,
+    pub last_y: Option<f32>,
+    pub anim_start: Option<Instant>,
+}
+
+impl<T: Copy + PartialEq> SlidingIndicator<T> {
+    pub fn new(initial: T) -> Self {
+        Self {
+            active: initial,
+            from_y: 0.0,
+            last_y: None,
+            anim_start: None,
+        }
+    }
+
+    pub fn current_y(&mut self, target: T, target_y: f32, context: &eframe::egui::Context) -> f32 {
+        if self.active != target {
+            self.from_y = self.last_y.unwrap_or(target_y);
+            self.anim_start = Some(Instant::now());
+            self.active = target;
+        }
+        let current_y = if let Some(start) = self.anim_start {
+            let duration = 0.24_f32;
+            let raw_t = (start.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
+            if raw_t >= 1.0 {
+                self.anim_start = None;
+                target_y
+            } else {
+                let eased_t = 1.0 - (1.0 - raw_t).powi(4);
+                context.request_repaint();
+                self.from_y + (target_y - self.from_y) * eased_t
+            }
+        } else {
+            target_y
+        };
+        self.last_y = Some(current_y);
+        current_y
+    }
 }
 
 pub enum BgMessage {
@@ -385,8 +429,11 @@ pub struct MediaGuiApp {
     pub palette: Palette,
     pub i18n: I18n,
     pub view: View,
+    pub prev_view: View,
     pub sidebar_collapsed: bool,
     pub view_anim_start: Instant,
+    pub main_indicator: SlidingIndicator<View>,
+    pub settings_indicator: SlidingIndicator<SettingsTab>,
     pub settings_tab: SettingsTab,
     pub queue_filter: TaskFilter,
 
@@ -401,7 +448,6 @@ pub struct MediaGuiApp {
     pub convert: ConvertState,
     pub preset_editor: PresetEditorState,
 
-    pub history_open: bool,
     pub history_entries: Vec<Value>,
 
     pub palette_open: bool,
@@ -471,8 +517,11 @@ impl MediaGuiApp {
             palette,
             i18n,
             view: View::Home,
+            prev_view: View::Home,
             sidebar_collapsed: false,
             view_anim_start: Instant::now(),
+            main_indicator: SlidingIndicator::new(View::Home),
+            settings_indicator: SlidingIndicator::new(SettingsTab::General),
             settings_tab: SettingsTab::General,
             queue_filter: TaskFilter::All,
             download,
@@ -489,7 +538,6 @@ impl MediaGuiApp {
                 preset_index: 0,
             },
             preset_editor: PresetEditorState::closed(),
-            history_open: false,
             history_entries: Vec::new(),
             palette_open: false,
             palette_query: String::new(),
@@ -517,6 +565,9 @@ impl MediaGuiApp {
 
     pub fn switch_view(&mut self, target: View) {
         if self.view != target {
+            if target == View::Settings && self.view != View::Settings {
+                self.prev_view = self.view;
+            }
             self.view = target;
             self.view_anim_start = Instant::now();
         }
@@ -524,9 +575,17 @@ impl MediaGuiApp {
             View::Library => self.refresh_library(),
             View::Convert => self.refresh_convert_browse(),
             View::Workspace => self.refresh_editor_browse(),
+            View::History => self.refresh_history(),
             View::Doctor => self.check_dependencies(),
             View::Settings => self.settings_draft = self.config.clone(),
             _ => {}
+        }
+    }
+
+    pub fn switch_settings_tab(&mut self, tab: SettingsTab) {
+        if self.settings_tab != tab {
+            self.settings_tab = tab;
+            self.view_anim_start = Instant::now();
         }
     }
 

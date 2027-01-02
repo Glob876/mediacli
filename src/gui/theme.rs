@@ -154,9 +154,13 @@ pub fn apply_visuals(context: &egui::Context, palette: &Palette) {
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, palette.foreground);
     visuals.widgets.open.corner_radius = control_radius;
 
-    context.set_visuals(visuals);
+    // The UI is dark-only: force the dark theme and apply visuals to both theme
+    // slots so a system theme switch can't fall back to egui's default (gray) text.
+    context.set_theme(egui::ThemePreference::Dark);
+    context.set_visuals_of(egui::Theme::Dark, visuals.clone());
+    context.set_visuals_of(egui::Theme::Light, visuals);
 
-    context.style_mut(|style| {
+    context.all_styles_mut(|style| {
         style.spacing.item_spacing = Vec2::new(8.0, 6.0);
         style.spacing.button_padding = Vec2::new(10.0, 5.0);
         style.spacing.window_margin = Margin::same(12);

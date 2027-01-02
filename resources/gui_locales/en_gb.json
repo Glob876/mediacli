@@ -408,5 +408,6 @@
   "wsSelectedTitle": "Selected actions",
   "wsShowCommand": "Show command",
   "wsStart": "Start",
-  "wsTrimTitle": "Trim length"
+  "wsTrimTitle": "Trim length",
+  "back": "Back"
 }

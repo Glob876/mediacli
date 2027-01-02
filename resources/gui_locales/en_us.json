@@ -21,6 +21,7 @@
   "audioFmt": "Audio format:",
   "audio_title": "Download Audio",
   "autoCheck": "Check dependencies at startup",
+  "back": "Back",
   "batch_no_files": "No media files found in folder.",
   "batch_prompt_folder": "Enter path to folder containing media files:",
   "batch_title": "Batch Convert Folder",

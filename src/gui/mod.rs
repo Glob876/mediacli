@@ -10,7 +10,7 @@ use crate::{
     config,
     gui::{
         icons::Icon,
-        state::{MediaGuiApp, View},
+        state::{MediaGuiApp, SettingsTab, View},
     },
     queue::Queue,
 };
@@ -151,105 +151,308 @@ impl eframe::App for MediaGuiApp {
 
                 ui.add_space(14.0);
 
-                let nav_items = [
-                    (
-                        View::Home,
-                        Icon::Download,
-                        self.i18n.tr("slotsTitle").to_string(),
-                    ),
-                    (
-                        View::Queue,
-                        Icon::Activity,
-                        self.i18n.tr("taskQueue").to_string(),
-                    ),
-                    (
-                        View::Library,
-                        Icon::Film,
-                        self.i18n.tr("libraryTitle").to_string(),
-                    ),
-                    (
-                        View::Workspace,
-                        Icon::Scissors,
-                        self.i18n.tr("editorTitle").to_string(),
-                    ),
-                    (
-                        View::Convert,
-                        Icon::ArrowLeftRight,
-                        self.i18n.tr("convertTitle").to_string(),
-                    ),
-                    (
-                        View::Presets,
-                        Icon::Layers,
-                        self.i18n.tr("presetsTitle").to_string(),
-                    ),
-                ];
+                let in_settings = self.view == View::Settings;
+                let raw_menu_t = context.animate_bool_with_time(
+                    egui::Id::new("mediagui_settings_menu"),
+                    in_settings,
+                    0.28,
+                );
+                let menu_t = ease_in_out_cubic(raw_menu_t);
 
-                let row_width = ui.available_width();
-                for (target, icon, label) in nav_items {
-                    if sidebar_nav_button(
-                        ui,
-                        &palette,
-                        icon,
-                        &label,
-                        row_width,
-                        self.view == target,
-                        icon_only,
-                    )
-                    .clicked()
-                    {
-                        self.switch_view(target);
+                let rest_rect = ui.available_rect_before_wrap();
+                let row_width = rest_rect.width().max(1.0);
+                let footer_height = 34.0;
+                let footer_gap = 6.0;
+                let footer_top = (rest_rect.bottom() - footer_height).max(rest_rect.top());
+                let footer_rect = egui::Rect::from_min_max(
+                    egui::Pos2::new(rest_rect.left(), footer_top),
+                    rest_rect.max,
+                );
+                let body_bottom = (footer_top - footer_gap).max(rest_rect.top());
+                let body_rect = egui::Rect::from_min_max(
+                    rest_rect.min,
+                    egui::Pos2::new(rest_rect.right(), body_bottom),
+                );
+                let panel_clip = ui.clip_rect();
+                let body_clip_rect = egui::Rect::from_min_max(
+                    egui::Pos2::new(
+                        panel_clip.left(),
+                        (body_rect.top() - 2.0).max(panel_clip.top()),
+                    ),
+                    egui::Pos2::new(
+                        panel_clip.right(),
+                        (body_rect.bottom() + 2.0).min(panel_clip.bottom()),
+                    ),
+                );
+                let slide_dist = sidebar_width + 12.0;
+
+                // Main navigation menu (slides out to the left when entering Settings)
+                if menu_t < 0.999 {
+                    let main_opacity = (1.0 - menu_t).clamp(0.0, 1.0);
+                    let main_rect = body_rect.translate(Vec2::new(-menu_t * slide_dist, 0.0));
+                    let main_active_view = if in_settings {
+                        self.prev_view
+                    } else {
+                        self.view
+                    };
+                    let mut main_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(main_rect)
+                            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                    );
+                    main_ui.set_clip_rect(body_clip_rect);
+
+                    let nav_items = [
+                        (
+                            View::Home,
+                            Icon::Download,
+                            self.i18n.tr("slotsTitle").to_string(),
+                        ),
+                        (
+                            View::Queue,
+                            Icon::Activity,
+                            self.i18n.tr("taskQueue").to_string(),
+                        ),
+                        (
+                            View::Library,
+                            Icon::Film,
+                            self.i18n.tr("libraryTitle").to_string(),
+                        ),
+                        (
+                            View::Workspace,
+                            Icon::Scissors,
+                            self.i18n.tr("editorTitle").to_string(),
+                        ),
+                        (
+                            View::Convert,
+                            Icon::ArrowLeftRight,
+                            self.i18n.tr("convertTitle").to_string(),
+                        ),
+                        (
+                            View::Presets,
+                            Icon::Layers,
+                            self.i18n.tr("presetsTitle").to_string(),
+                        ),
+                        (
+                            View::History,
+                            Icon::Clock,
+                            self.i18n.tr("historyNav").to_string(),
+                        ),
+                    ];
+
+                    let hover_shapes_idx = main_ui.painter().add(egui::Shape::Noop);
+                    let indicator_idx = main_ui.painter().add(egui::Shape::Noop);
+                    let mut hover_shapes: Vec<egui::Shape> = Vec::new();
+                    let mut view_rects: Vec<(View, egui::Rect)> = Vec::with_capacity(8);
+
+                    for (target, icon, label) in nav_items {
+                        let (rect, response) = sidebar_nav_button(
+                            &mut main_ui,
+                            &palette,
+                            egui::Id::new(("sidebar_nav", target as u8)),
+                            icon,
+                            &label,
+                            row_width,
+                            main_active_view == target,
+                            icon_only,
+                            false,
+                            !in_settings,
+                            main_opacity,
+                            &mut hover_shapes,
+                        );
+                        view_rects.push((target, rect));
+                        if response.clicked() {
+                            self.switch_view(target);
+                            context.request_repaint();
+                        }
+                        main_ui.add_space(2.0);
                     }
-                    ui.add_space(2.0);
+
+                    main_ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                        let doctor_label = self.i18n.tr("systemTitle").to_string();
+                        let (doctor_rect, doctor_response) = sidebar_nav_button(
+                            ui,
+                            &palette,
+                            egui::Id::new(("sidebar_nav", View::Doctor as u8)),
+                            Icon::Cpu,
+                            &doctor_label,
+                            row_width,
+                            main_active_view == View::Doctor,
+                            icon_only,
+                            false,
+                            !in_settings,
+                            main_opacity,
+                            &mut hover_shapes,
+                        );
+                        view_rects.push((View::Doctor, doctor_rect));
+                        if doctor_response.clicked() {
+                            self.switch_view(View::Doctor);
+                            context.request_repaint();
+                        }
+                    });
+
+                    if !hover_shapes.is_empty() {
+                        main_ui
+                            .painter()
+                            .set(hover_shapes_idx, egui::Shape::Vec(hover_shapes));
+                    }
+
+                    let current_main_view = if self.view == View::Settings {
+                        self.prev_view
+                    } else {
+                        self.view
+                    };
+                    if let Some(target_rect) = view_rects
+                        .iter()
+                        .find(|(view, _)| *view == current_main_view)
+                        .map(|(_, rect)| *rect)
+                    {
+                        let current_y = self.main_indicator.current_y(
+                            current_main_view,
+                            target_rect.top(),
+                            context,
+                        );
+                        let indicator_rect = egui::Rect::from_min_size(
+                            egui::Pos2::new(target_rect.left(), current_y),
+                            target_rect.size(),
+                        );
+                        main_ui.painter().set(
+                            indicator_idx,
+                            egui::Shape::rect_filled(
+                                indicator_rect,
+                                palette.control_radius(),
+                                with_alpha(palette.accent_soft_bg(), main_opacity),
+                            ),
+                        );
+                    }
                 }
 
-                ui.add_space(2.0);
-                let history_label = self.i18n.tr("historyNav").to_string();
-                if sidebar_nav_button(
-                    ui,
+                // Settings navigation menu (slides in from the right when entering Settings)
+                if menu_t > 0.001 {
+                    let settings_opacity = menu_t.clamp(0.0, 1.0);
+                    let settings_rect =
+                        body_rect.translate(Vec2::new((1.0 - menu_t) * slide_dist, 0.0));
+                    let mut settings_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(settings_rect)
+                            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                    );
+                    settings_ui.set_clip_rect(body_clip_rect);
+
+                    let settings_items = [
+                        (
+                            SettingsTab::General,
+                            Icon::Settings,
+                            self.i18n.tr("setTabGen").to_string(),
+                        ),
+                        (
+                            SettingsTab::Codecs,
+                            Icon::Film,
+                            self.i18n.tr("setTabCodecs").to_string(),
+                        ),
+                        (
+                            SettingsTab::Network,
+                            Icon::Activity,
+                            self.i18n.tr("setTabNet").to_string(),
+                        ),
+                        (
+                            SettingsTab::Tools,
+                            Icon::Terminal,
+                            self.i18n.tr("setTabTools").to_string(),
+                        ),
+                        (
+                            SettingsTab::Interface,
+                            Icon::Sparkles,
+                            self.i18n.tr("setTabIface").to_string(),
+                        ),
+                    ];
+
+                    let hover_shapes_idx = settings_ui.painter().add(egui::Shape::Noop);
+                    let indicator_idx = settings_ui.painter().add(egui::Shape::Noop);
+                    let mut hover_shapes: Vec<egui::Shape> = Vec::new();
+                    let mut tab_rects: Vec<(SettingsTab, egui::Rect)> = Vec::with_capacity(5);
+
+                    for (tab, icon, label) in settings_items {
+                        let (rect, response) = sidebar_nav_button(
+                            &mut settings_ui,
+                            &palette,
+                            egui::Id::new(("sidebar_settings_nav", tab as u8)),
+                            icon,
+                            &label,
+                            row_width,
+                            self.settings_tab == tab,
+                            icon_only,
+                            false,
+                            in_settings,
+                            settings_opacity,
+                            &mut hover_shapes,
+                        );
+                        tab_rects.push((tab, rect));
+                        if response.clicked() {
+                            self.switch_settings_tab(tab);
+                            context.request_repaint();
+                        }
+                        settings_ui.add_space(2.0);
+                    }
+
+                    if !hover_shapes.is_empty() {
+                        settings_ui
+                            .painter()
+                            .set(hover_shapes_idx, egui::Shape::Vec(hover_shapes));
+                    }
+
+                    if let Some(target_rect) = tab_rects
+                        .iter()
+                        .find(|(tab, _)| *tab == self.settings_tab)
+                        .map(|(_, rect)| *rect)
+                    {
+                        let current_y = self.settings_indicator.current_y(
+                            self.settings_tab,
+                            target_rect.top(),
+                            context,
+                        );
+                        let indicator_rect = egui::Rect::from_min_size(
+                            egui::Pos2::new(target_rect.left(), current_y),
+                            target_rect.size(),
+                        );
+                        settings_ui.painter().set(
+                            indicator_idx,
+                            egui::Shape::rect_filled(
+                                indicator_rect,
+                                palette.control_radius(),
+                                with_alpha(palette.accent_soft_bg(), settings_opacity),
+                            ),
+                        );
+                    }
+                }
+
+                // Bottom footer button: smoothly morphs between Settings and Back (never selected)
+                let mut footer_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(footer_rect)
+                        .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                );
+                let settings_label = self.i18n.tr("settingsTitle").to_string();
+                let back_label = self.i18n.tr("back").to_string();
+                if sidebar_settings_back_button(
+                    &mut footer_ui,
                     &palette,
-                    Icon::Clock,
-                    &history_label,
                     row_width,
-                    self.history_open,
+                    &settings_label,
+                    &back_label,
+                    menu_t,
+                    in_settings,
                     icon_only,
                 )
                 .clicked()
                 {
-                    self.refresh_history();
-                    self.history_open = !self.history_open;
-                }
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    let settings_label = self.i18n.tr("settingsTitle").to_string();
-                    if sidebar_nav_button(
-                        ui,
-                        &palette,
-                        Icon::Settings,
-                        &settings_label,
-                        row_width,
-                        self.view == View::Settings,
-                        icon_only,
-                    )
-                    .clicked()
-                    {
+                    if in_settings {
+                        self.switch_view(self.prev_view);
+                    } else {
                         self.switch_view(View::Settings);
                     }
-                    ui.add_space(2.0);
-                    let doctor_label = self.i18n.tr("systemTitle").to_string();
-                    if sidebar_nav_button(
-                        ui,
-                        &palette,
-                        Icon::Cpu,
-                        &doctor_label,
-                        row_width,
-                        self.view == View::Doctor,
-                        icon_only,
-                    )
-                    .clicked()
-                    {
-                        self.switch_view(View::Doctor);
-                    }
-                });
+                    context.request_repaint();
+                }
             });
 
         // Main content area
@@ -312,13 +515,13 @@ impl eframe::App for MediaGuiApp {
                         View::Workspace => views_editor::draw_workspace(self, ui),
                         View::Convert => views_home::draw_convert(self, ui),
                         View::Presets => views_settings::draw_presets(self, ui),
+                        View::History => views_settings::draw_history(self, ui),
                         View::Doctor => views_settings::draw_doctor(self, ui),
                         View::Settings => views_settings::draw_settings(self, ui, context),
                     });
             });
 
         // Modal windows & drawers
-        views_settings::draw_history_window(self, context);
         views_settings::draw_command_palette(self, context);
         views_settings::draw_log_dialog(self, context);
 
@@ -360,59 +563,245 @@ fn view_icon(view: View) -> Icon {
         View::Workspace => Icon::Scissors,
         View::Convert => Icon::ArrowLeftRight,
         View::Presets => Icon::Layers,
+        View::History => Icon::Clock,
         View::Doctor => Icon::Cpu,
         View::Settings => Icon::Settings,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar_nav_button(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    id: egui::Id,
     icon: Icon,
     label: &str,
     width: f32,
     active: bool,
     icon_only: bool,
+    paint_active_bg: bool,
+    interactive: bool,
+    opacity: f32,
+    bg_shapes: &mut Vec<egui::Shape>,
+) -> (egui::Rect, egui::Response) {
+    let sense = if interactive {
+        egui::Sense::click()
+    } else {
+        egui::Sense::empty()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), sense);
+    let response = if interactive {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("active"), active, 0.22);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        id.with("hover"),
+        interactive && response.hovered() && !active,
+        0.14,
+    );
+
+    if ui.is_rect_visible(rect) && opacity > 0.001 {
+        let radius = palette.control_radius();
+        if paint_active_bg && active_t > 0.001 {
+            bg_shapes.push(egui::Shape::rect_filled(
+                rect,
+                radius,
+                with_alpha(palette.accent_soft_bg(), active_t * opacity),
+            ));
+        }
+        if hover_t > 0.001 {
+            bg_shapes.push(egui::Shape::rect_filled(
+                rect,
+                radius,
+                with_alpha(palette.panel_elevated, hover_t * opacity),
+            ));
+        }
+
+        let icon_idle = lerp_color(palette.muted, palette.foreground, hover_t * 0.45);
+        let icon_color = with_alpha(lerp_color(icon_idle, palette.accent, active_t), opacity);
+        let text_idle = lerp_color(palette.muted, palette.foreground, hover_t * 0.65);
+        let text_color = with_alpha(lerp_color(text_idle, palette.foreground, active_t), opacity);
+
+        if icon_only {
+            let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(17.0));
+            icons::paint(ui.painter(), icon_rect, icon, icon_color, 1.65);
+        } else {
+            let icon_center = egui::Pos2::new(rect.left() + 18.0, rect.center().y);
+            let icon_rect = egui::Rect::from_center_size(icon_center, Vec2::splat(16.0));
+            icons::paint(ui.painter(), icon_rect, icon, icon_color, 1.65);
+            let galley = ui.painter().layout_no_wrap(
+                label.to_string(),
+                egui::FontId::proportional(13.0),
+                text_color,
+            );
+            let text_pos =
+                egui::Pos2::new(rect.left() + 34.0, rect.center().y - galley.size().y * 0.5);
+            ui.painter().galley(text_pos, galley, text_color);
+        }
+    }
+
+    let response = if icon_only && interactive {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
+    (rect, response)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sidebar_settings_back_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    width: f32,
+    settings_label: &str,
+    back_label: &str,
+    menu_t: f32,
+    in_settings: bool,
+    icon_only: bool,
 ) -> egui::Response {
-    let fill = if active {
-        palette.accent_soft_bg()
+    let id = egui::Id::new("sidebar_footer_settings_back");
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.14);
+
+    if ui.is_rect_visible(rect) {
+        if hover_t > 0.001 {
+            ui.painter().rect_filled(
+                rect,
+                palette.control_radius(),
+                with_alpha(palette.panel_elevated, hover_t),
+            );
+        }
+
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let settings_alpha = (1.0 - menu_t).clamp(0.0, 1.0);
+        let back_alpha = menu_t.clamp(0.0, 1.0);
+
+        let settings_icon_color = lerp_color(palette.muted, palette.foreground, hover_t * 0.5);
+        let settings_text_color = lerp_color(palette.muted, palette.foreground, hover_t * 0.7);
+        let back_icon_color = lerp_color(palette.muted, palette.foreground, 0.35 + hover_t * 0.65);
+        let back_text_color = lerp_color(palette.muted, palette.foreground, 0.45 + hover_t * 0.55);
+
+        if icon_only {
+            let icon_shift = 6.0;
+            if settings_alpha > 0.001 {
+                let center =
+                    egui::Pos2::new(rect.center().x - menu_t * icon_shift, rect.center().y);
+                let icon_rect = egui::Rect::from_center_size(center, Vec2::splat(17.0));
+                icons::paint(
+                    &painter,
+                    icon_rect,
+                    Icon::Settings,
+                    with_alpha(settings_icon_color, settings_alpha),
+                    1.65,
+                );
+            }
+            if back_alpha > 0.001 {
+                let center = egui::Pos2::new(
+                    rect.center().x + (1.0 - menu_t) * icon_shift,
+                    rect.center().y,
+                );
+                let icon_rect = egui::Rect::from_center_size(center, Vec2::splat(17.0));
+                icons::paint(
+                    &painter,
+                    icon_rect,
+                    Icon::ArrowLeft,
+                    with_alpha(back_icon_color, back_alpha),
+                    1.65,
+                );
+            }
+        } else {
+            let icon_shift = 6.0;
+            let text_shift = 10.0;
+
+            if settings_alpha > 0.001 {
+                let icon_center =
+                    egui::Pos2::new(rect.left() + 18.0 - menu_t * icon_shift, rect.center().y);
+                let icon_rect = egui::Rect::from_center_size(icon_center, Vec2::splat(16.0));
+                icons::paint(
+                    &painter,
+                    icon_rect,
+                    Icon::Settings,
+                    with_alpha(settings_icon_color, settings_alpha),
+                    1.65,
+                );
+                let color = with_alpha(settings_text_color, settings_alpha);
+                let galley = painter.layout_no_wrap(
+                    settings_label.to_string(),
+                    egui::FontId::proportional(13.0),
+                    color,
+                );
+                let text_pos = egui::Pos2::new(
+                    rect.left() + 34.0 - menu_t * text_shift,
+                    rect.center().y - galley.size().y * 0.5,
+                );
+                painter.galley(text_pos, galley, color);
+            }
+
+            if back_alpha > 0.001 {
+                let icon_center = egui::Pos2::new(
+                    rect.left() + 18.0 + (1.0 - menu_t) * icon_shift,
+                    rect.center().y,
+                );
+                let icon_rect = egui::Rect::from_center_size(icon_center, Vec2::splat(16.0));
+                icons::paint(
+                    &painter,
+                    icon_rect,
+                    Icon::ArrowLeft,
+                    with_alpha(back_icon_color, back_alpha),
+                    1.65,
+                );
+                let color = with_alpha(back_text_color, back_alpha);
+                let galley = painter.layout_no_wrap(
+                    back_label.to_string(),
+                    egui::FontId::proportional(13.0),
+                    color,
+                );
+                let text_pos = egui::Pos2::new(
+                    rect.left() + 34.0 + (1.0 - menu_t) * text_shift,
+                    rect.center().y - galley.size().y * 0.5,
+                );
+                painter.galley(text_pos, galley, color);
+            }
+        }
+    }
+
+    if icon_only {
+        response.on_hover_text(if in_settings {
+            back_label
+        } else {
+            settings_label
+        })
     } else {
-        Color32::TRANSPARENT
-    };
-    let hover_fill = if active {
-        palette.accent_soft_bg()
+        response
+    }
+}
+
+fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
     } else {
-        palette.panel_elevated
-    };
-    let stroke = if active {
-        Stroke::new(1.0_f32, palette.accent)
-    } else {
-        Stroke::NONE
-    };
-    let icon_color = if active {
-        palette.accent
-    } else {
-        palette.muted
-    };
-    let text_color = if active {
-        palette.foreground
-    } else {
-        palette.muted
-    };
-    icons::icon_label_button(
-        ui,
-        icon,
-        label,
-        34.0,
-        width,
-        fill,
-        hover_fill,
-        stroke,
-        icon_color,
-        text_color,
-        palette.control_radius(),
-        icon_only,
-    )
+        1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
+    }
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |u: u8, v: u8| ((u as f32) + ((v as f32) - (u as f32)) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+fn with_alpha(color: Color32, factor: f32) -> Color32 {
+    let alpha = ((color.a() as f32) * factor.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
 fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
@@ -444,15 +833,14 @@ fn handle_shortcuts(app: &mut MediaGuiApp, context: &egui::Context) {
         app.palette_query.clear();
     }
     if open_history && !context.wants_keyboard_input() {
-        app.refresh_history();
-        app.history_open = !app.history_open;
+        app.switch_view(View::History);
+        context.request_repaint();
     }
     if toggle_sidebar && !context.wants_keyboard_input() {
         app.sidebar_collapsed = !app.sidebar_collapsed;
     }
     if close_modals {
         app.palette_open = false;
-        app.history_open = false;
         app.log_dialog_task_id = None;
         app.preset_editor.open = false;
         app.editor.json_dialog_open = false;

@@ -13,134 +13,52 @@ use serde_json::json;
 pub fn draw_settings(app: &mut MediaGuiApp, ui: &mut egui::Ui, context: &egui::Context) {
     let palette = app.palette;
 
-    ui.horizontal_top(|ui| {
-        // Left tabs with Lucide icons
-        ui.vertical(|ui| {
-            ui.set_width(186.0);
-            let tabs = [
-                (
-                    SettingsTab::General,
-                    Icon::Settings,
-                    app.i18n.tr("setTabGen"),
-                ),
-                (SettingsTab::Codecs, Icon::Film, app.i18n.tr("setTabCodecs")),
-                (
-                    SettingsTab::Network,
-                    Icon::Activity,
-                    app.i18n.tr("setTabNet"),
-                ),
-                (
-                    SettingsTab::Tools,
-                    Icon::Terminal,
-                    app.i18n.tr("setTabTools"),
-                ),
-                (
-                    SettingsTab::Interface,
-                    Icon::Sparkles,
-                    app.i18n.tr("setTabIface"),
-                ),
-            ];
-            for (tab, icon, label) in tabs {
-                let active = app.settings_tab == tab;
-                let fill = if active {
-                    palette.accent
-                } else {
-                    palette.panel
-                };
-                let hover_fill = if active {
-                    palette.accent
-                } else {
-                    palette.panel_elevated
-                };
-                let stroke = if active {
-                    Stroke::new(1.0_f32, palette.accent)
-                } else {
-                    Stroke::new(1.0_f32, palette.border)
-                };
-                let text_color = if active {
-                    palette.accent_contrast_text()
-                } else {
-                    palette.foreground
-                };
-                let icon_color = if active {
-                    palette.accent_contrast_text()
-                } else {
-                    palette.muted
-                };
-                if icons::icon_label_button(
-                    ui,
-                    icon,
-                    label,
-                    34.0,
-                    182.0,
-                    fill,
-                    hover_fill,
-                    stroke,
-                    icon_color,
-                    text_color,
-                    palette.control_radius(),
-                    false,
-                )
-                .clicked()
-                {
-                    app.settings_tab = tab;
-                }
-                ui.add_space(2.0);
-            }
-        });
-
-        ui.add_space(12.0);
-
-        // Right pane
-        ui.vertical(|ui| {
-            palette.card_frame().show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                match app.settings_tab {
-                    SettingsTab::General => draw_settings_general(app, ui),
-                    SettingsTab::Codecs => draw_settings_codecs(app, ui),
-                    SettingsTab::Network => draw_settings_network(app, ui),
-                    SettingsTab::Tools => draw_settings_tools(app, ui),
-                    SettingsTab::Interface => draw_settings_interface(app, ui),
-                }
-            });
-
-            ui.add_space(10.0);
-            let hover_fill = Color32::from_rgb(
-                palette.accent.r().saturating_sub(14),
-                palette.accent.g().saturating_sub(14),
-                palette.accent.b(),
-            );
-            if icons::action_button(
-                ui,
-                Icon::Save,
-                app.i18n.tr("save"),
-                32.0,
-                palette.accent,
-                hover_fill,
-                Stroke::new(1.0_f32, palette.accent),
-                palette.accent_contrast_text(),
-                palette.accent_contrast_text(),
-                palette.control_radius(),
-                true,
-            )
-            .clicked()
-            {
-                if let Err(error) = config::validate(&app.settings_draft) {
-                    app.toast(format!("{error:#}"), true);
-                } else if let Err(error) = config::save(&app.settings_draft) {
-                    app.toast(format!("{error:#}"), true);
-                } else {
-                    app.config = app.settings_draft.clone();
-                    let max_jobs = config::number(&app.config, "bg_queue_max", 3.0) as usize;
-                    app.queue.set_maximum(max_jobs);
-                    app.reload_theme(context);
-                    app.refresh_library();
-                    let saved_message = app.i18n.tr("save").to_string();
-                    app.toast(saved_message, false);
-                }
-            }
-        });
+    palette.card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        match app.settings_tab {
+            SettingsTab::General => draw_settings_general(app, ui),
+            SettingsTab::Codecs => draw_settings_codecs(app, ui),
+            SettingsTab::Network => draw_settings_network(app, ui),
+            SettingsTab::Tools => draw_settings_tools(app, ui),
+            SettingsTab::Interface => draw_settings_interface(app, ui),
+        }
     });
+
+    ui.add_space(10.0);
+    let hover_fill = Color32::from_rgb(
+        palette.accent.r().saturating_sub(14),
+        palette.accent.g().saturating_sub(14),
+        palette.accent.b(),
+    );
+    if icons::action_button(
+        ui,
+        Icon::Save,
+        app.i18n.tr("save"),
+        32.0,
+        palette.accent,
+        hover_fill,
+        Stroke::new(1.0_f32, palette.accent),
+        palette.accent_contrast_text(),
+        palette.accent_contrast_text(),
+        palette.control_radius(),
+        true,
+    )
+    .clicked()
+    {
+        if let Err(error) = config::validate(&app.settings_draft) {
+            app.toast(format!("{error:#}"), true);
+        } else if let Err(error) = config::save(&app.settings_draft) {
+            app.toast(format!("{error:#}"), true);
+        } else {
+            app.config = app.settings_draft.clone();
+            let max_jobs = config::number(&app.config, "bg_queue_max", 3.0) as usize;
+            app.queue.set_maximum(max_jobs);
+            app.reload_theme(context);
+            app.refresh_library();
+            let saved_message = app.i18n.tr("save").to_string();
+            app.toast(saved_message, false);
+        }
+    }
 }
 
 fn draw_settings_general(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
@@ -689,7 +607,7 @@ pub fn draw_presets(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
                         if ui.button("Use").clicked() {
                             app.download.saved_preset_id = id.clone();
                             app.download.panel_open = true;
-                            app.view = View::Home;
+                            app.switch_view(View::Home);
                         }
                     });
                 });
@@ -884,82 +802,87 @@ fn draw_preset_editor_modal(app: &mut MediaGuiApp, context: &egui::Context) {
     }
 }
 
-pub fn draw_history_window(app: &mut MediaGuiApp, context: &egui::Context) {
-    if !app.history_open {
-        return;
-    }
+pub fn draw_history(app: &mut MediaGuiApp, ui: &mut egui::Ui) {
     let palette = app.palette;
-    let mut open = app.history_open;
 
-    egui::Window::new(app.i18n.tr("history"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(560.0)
-        .default_height(460.0)
-        .show(context, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button(app.i18n.tr("refresh")).clicked() {
-                    app.refresh_history();
-                }
-                if theme::danger_button(ui, &palette, app.i18n.tr("clear")).clicked() {
-                    let _ = storage::update_json(
-                        &config::directory().join("history.json"),
-                        json!([]),
-                        |history| {
-                            *history = json!([]);
-                            Ok(())
-                        },
-                    );
-                    app.refresh_history();
-                }
-            });
-            ui.separator();
-
-            let entries = app.history_entries.clone();
-            if entries.is_empty() {
-                ui.label(RichText::new("—").color(palette.muted));
-                return;
+    ui.horizontal(|ui| {
+        if icons::action_button(
+            ui,
+            Icon::RotateCw,
+            app.i18n.tr("refresh"),
+            30.0,
+            palette.panel_elevated,
+            Color32::from_rgb(0x2b, 0x32, 0x3a),
+            Stroke::new(1.0_f32, palette.border),
+            palette.foreground,
+            palette.foreground,
+            palette.control_radius(),
+            false,
+        )
+        .clicked()
+        {
+            app.refresh_history();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if theme::danger_button(ui, &palette, app.i18n.tr("clear")).clicked() {
+                let _ = storage::update_json(
+                    &config::directory().join("history.json"),
+                    json!([]),
+                    |history| {
+                        *history = json!([]);
+                        Ok(())
+                    },
+                );
+                app.refresh_history();
             }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for entry in entries.iter().rev() {
-                    palette.card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(config::string(entry, "type")).strong());
-                            ui.label(
-                                RichText::new(config::string(entry, "time"))
-                                    .small()
-                                    .color(palette.muted),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if theme::danger_button(ui, &palette, "×").clicked() {
-                                        let _ = crate::daemon::delete_history(
-                                            entry,
-                                            false,
-                                            &app.config,
-                                        );
-                                        app.refresh_history();
-                                    }
-                                },
-                            );
-                        });
-                        let source = config::string(entry, "source");
-                        let target = config::string(entry, "target");
-                        if !source.is_empty() {
-                            ui.label(RichText::new(source).small().color(palette.muted));
-                        }
-                        if !target.is_empty() {
-                            ui.label(RichText::new(target).small());
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
+        });
+    });
+
+    ui.add_space(8.0);
+
+    let entries = app.history_entries.clone();
+    if entries.is_empty() {
+        palette.card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.add_space(24.0);
+                icons::inline(ui, Icon::Clock, 28.0, palette.muted);
+                ui.add_space(8.0);
+                ui.label(RichText::new(app.i18n.tr("history_empty")).color(palette.muted));
+                ui.add_space(24.0);
             });
         });
+        return;
+    }
 
-    app.history_open = open;
+    for entry in entries.iter().rev() {
+        palette.card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(config::string(entry, "type")).strong());
+                ui.label(
+                    RichText::new(config::string(entry, "time"))
+                        .small()
+                        .color(palette.muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::danger_button(ui, &palette, "×").clicked() {
+                        let _ = crate::daemon::delete_history(entry, false, &app.config);
+                        app.refresh_history();
+                    }
+                });
+            });
+            let source = config::string(entry, "source");
+            let target = config::string(entry, "target");
+            if !source.is_empty() {
+                ui.label(RichText::new(source).small().color(palette.muted));
+            }
+            if !target.is_empty() {
+                ui.label(RichText::new(target).small());
+            }
+        });
+        ui.add_space(6.0);
+    }
 }
 
 pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
@@ -1004,7 +927,7 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
         ),
         (
             app.i18n.tr("historyNav").to_string(),
-            ViewAction::OpenHistory,
+            ViewAction::Switch(View::History),
         ),
         (app.i18n.tr("refresh").to_string(), ViewAction::RefreshAll),
     ];
@@ -1039,16 +962,7 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
             if let Some(action) = action_to_run {
                 match action {
                     ViewAction::Switch(view) => {
-                        app.view = view;
-                        if view == View::Library {
-                            app.refresh_library();
-                        } else if view == View::Doctor {
-                            app.check_dependencies();
-                        }
-                    }
-                    ViewAction::OpenHistory => {
-                        app.refresh_history();
-                        app.history_open = true;
+                        app.switch_view(view);
                     }
                     ViewAction::RefreshAll => {
                         app.refresh_library();
@@ -1078,7 +992,6 @@ pub fn draw_command_palette(app: &mut MediaGuiApp, context: &egui::Context) {
 #[derive(Clone, Copy)]
 enum ViewAction {
     Switch(View),
-    OpenHistory,
     RefreshAll,
 }
 

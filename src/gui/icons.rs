@@ -24,6 +24,7 @@ pub enum Icon {
     Folder,
     FolderOpen,
     ArrowUp,
+    ArrowLeft,
     Check,
     Save,
     Package,
@@ -225,6 +226,10 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, st
             line(12.0, 19.0, 12.0, 5.0);
             polyline(&[(6.0, 11.0), (12.0, 5.0), (18.0, 11.0)]);
         }
+        Icon::ArrowLeft => {
+            line(19.0, 12.0, 5.0, 12.0);
+            polyline(&[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)]);
+        }
         Icon::Check => {
             polyline(&[(5.0, 12.5), (10.0, 17.5), (19.5, 6.5)]);
         }
@@ -371,6 +376,10 @@ pub fn button(
     if ui.is_rect_visible(rect) {
         let actual_fill = if response.is_pointer_button_down_on() {
             Color32::from_rgba_unmultiplied(icon_color.r(), icon_color.g(), icon_color.b(), 36)
+        } else if response.hovered() && fill.a() < 255 {
+            // Transparent buttons: lighten with a translucent white overlay
+            // (adding to a transparent rgb(0,0,0) produced a near-black box).
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         } else if response.hovered() {
             Color32::from_rgb(
                 fill.r().saturating_add(14),
